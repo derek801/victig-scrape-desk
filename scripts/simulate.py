@@ -530,12 +530,25 @@ n_calls = len(bison.calls)
 r = rotation.run_cycle(bison, hyper)
 check(len(bison.calls) == n_calls and r["swaps"] == [], "the same domain is not swapped twice")
 check(rotation.swaps_today() == 1, "daily swap count")
-# the cap: a second retire-zone domain waits until tomorrow
+# weekly spacing: a domain that retires right after a swap pass waits for the next swap day
 life = rotation.lifecycle()
 life.pop("burnt.com")
 store.kv_set("domain_lifecycle", life)
 r = rotation.run_cycle(bison, hyper)
+check(store.settings()["rotation_every_days"] == 7 and r["skipped"] == "waiting" and len(bison.calls) == n_calls
+      and "next swap day" in " ".join(rotation.bench_status(hyper)["notices"]), "live swaps happen at most once a week; the rest wait with a page notice")
+_ts = store.q1("SELECT MAX(ts) t FROM rotation_log WHERE step='swap' AND mode='live'")["t"]
+store.x("UPDATE rotation_log SET ts=? WHERE ts=? AND step='swap'", ((store.now() - dt.timedelta(days=8)).isoformat(timespec="seconds"), _ts))
+check(rotation.next_swap_at() is None, "a week after the last swap the next one is allowed")
+store.x("UPDATE rotation_log SET ts=? WHERE step='swap' AND mode='live'", (_ts,))
+store.save_settings({"rotation_every_days": 0})
+# the cap: a second retire-zone domain waits until tomorrow
+life = rotation.lifecycle()
+life.pop("burnt.com", None)
+store.kv_set("domain_lifecycle", life)
+r = rotation.run_cycle(bison, hyper)
 check(r["skipped"] == "cap" and len(bison.calls) == n_calls, "daily cap stops a second swap")
+store.save_settings({"rotation_every_days": 7})
 # no ready bench -> alert, nothing swapped
 store.x("DELETE FROM rotation_log")
 r = rotation.run_cycle(bison, FakeHyper([]))

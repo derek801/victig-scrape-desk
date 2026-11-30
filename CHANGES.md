@@ -19,6 +19,7 @@ Rules that came from a person and still hold. Change one only when its owner say
 - **The site never posts to Chat or Slack.** Notifications go through the Make "RevOps Daily Connection
   Check", which reads `/api/check`. (Max, 2026-11-09, #13)
 - **One scrape run per account per day.** A short second run is not worth the risk to the account. (Max, 2026-11-24, #40)
+- **Live swaps at most once a week.** (Max, 2026-11-30, #43)
 - **Rotation reacts to lasting problems, not quiet weeks.** The score uses lifetime numbers; the recent window is information, except bounce spikes and hard-fails. (Max, 2026-11-23, #37)
 - **VICTIG brand look** (Poppins/Ubuntu, #333 + #84B637 green). Keep new UI in it. (Max, 2026-11-19, #33)
 
@@ -26,6 +27,7 @@ Rules that came from a person and still hold. Change one only when its owner say
 
 Newest first. One line per change: date, PR, who asked, what changed and why.
 
+- 2026-11-30 · #43 · Max · Live rotation now makes swaps at most once every 7 days (was: at every 6-hour check). Up to 5 worst Retire domains go in that one pass; domains that retire in between wait, with a note on the page showing the next swap day. Bison syncing, Backup Pool follow-up steps and dry checks are unchanged. Why: every six hours is too often to be swapping domains.
 - 2026-11-30 · #42 · Max · Bench & rotation has a switch for live swaps. Turning it on first runs a check on real data, then shows a confirm listing the swaps it would make, what live mode does (campaign mailbox swap, Hypertide cancel and Backup Pool) and whether auto-ordering is on. One click switches back to dry run. The default is still dry. Why: bench domains were ready and there was no way on the page to activate them.
 - 2026-11-24 · #41 · Max · The Clay tables list at the bottom of Scrape Desk shows only tables for accounts that are switched on; turning an account off hides its table (and clears its Clay-full alerts), turning one on shows it right away. Why: a paused rep's table is noise; the list should follow who is scraping.
 - 2026-11-24 · #40 · Max · Launches per account per day is now 1 (was 3), including the saved setting on the live desk (changed once at startup; it can still be raised on the Settings fold). Why: a second run that does not reach the 2,000 budget is not worth the risk to the LinkedIn account's reputation; Derek's account had just been disconnected by LinkedIn.

@@ -2,7 +2,7 @@
 retired one off its campaigns, and note that the bench needs refilling.
 
 Modes (setting `rotation_mode`):  off | dry (default: plans and logs, changes nothing) | live (really calls Bison).
-Guardrails: a daily swap cap and a per-pass limit (when more domains are in Retire than that, the worst ones are replaced
+Guardrails: live swaps happen at most once every `rotation_every_days` (7), a daily swap cap and a per-pass limit (when more domains are in Retire than that, the worst ones are replaced
 first and the rest wait, with a note on the page), the replacement must be warm AND have healthy DNS
 (re-checked at swap time), the new mailboxes go onto each campaign BEFORE the old ones come off (no gap, leads stay
 with the campaign), and every step is written to `rotation_log`.
@@ -28,6 +28,7 @@ NEEDS_PERSON = ["Buy new bench domains: the desk can order them, but only when b
 WARM_MIN = 85                      # average Bison warm-up score a replacement's mailboxes need
 ERR_KEY = "inbox:rotation:error"
 MASS_KEY = "inbox:rotation:mass"
+WAIT_KEY = "inbox:rotation:waiting"
 EMPTY_KEY = "inbox:rotation:bench-empty"
 POOL_KEY = "inbox:rotation:pool:"        # + domain: alert when a domain cannot be put in the Backup Pool
 POOL_GIVE_UP = 6                         # failed passes in a row before a person is asked
@@ -189,6 +190,16 @@ def swaps_today():
     return store.q1("SELECT COUNT(*) n FROM rotation_log WHERE step='swap' AND mode='live' AND ok=1 AND ts>=?", (day,))["n"]
 
 
+def next_swap_at():
+    """When the next live swap pass is allowed, or None if it is allowed now. Counted from the last live swap."""
+    every = store.settings()["rotation_every_days"]
+    last = store.q1("SELECT MAX(ts) t FROM rotation_log WHERE step='swap' AND mode='live' AND ok=1")["t"]
+    if every <= 0 or not last:
+        return None
+    t = dt.datetime.fromisoformat(last) + dt.timedelta(days=every)
+    return t.isoformat(timespec="seconds") if t > store.now() else None
+
+
 # ---- bench ---------------------------------------------------------------------------------------
 
 def bench(hyper=None, fresh_dns=False):
@@ -253,7 +264,8 @@ def bench_status(hyper=None):
     err = err or (f"Hypertide's backup pool could not be read just now ({pe['error']}); showing only the domains ordered from the desk. It retries every sync." if pe else None)
     return {"target": s["bench_target"], "ready": len(ready), "candidates": b, "error": err,
             "short_by": max(0, s["bench_target"] - len(ready)), "notices": list((store.kv_get("rotation_notices") or {}).values()), "needs_person": NEEDS_PERSON, "mode": s["rotation_mode"],
-            "daily_cap": s["rotation_daily_cap"], "swaps_today": swaps_today()}
+            "daily_cap": s["rotation_daily_cap"], "swaps_today": swaps_today(),
+            "every_days": s["rotation_every_days"], "next_swap_at": next_swap_at()}
 
 
 # ---- the cycle -----------------------------------------------------------------------------------
@@ -278,6 +290,8 @@ def run_cycle(bison=None, hyper=None, force_dry=False):
         result["retire"] = [d["domain"] for d in retire]
         result["mass_limit"] = s["rotation_mass_limit"]
         notice(MASS_KEY)
+        if live:
+            notice(WAIT_KEY)                             # a dry "Check now" leaves the waiting note alone
         allb = bench(hyper, fresh_dns=bool(retire))
         b = [x for x in allb if x["ready"]]
         store.kv_set("bench_ready", {"n": len(b), "at": store.iso()})
@@ -285,6 +299,14 @@ def run_cycle(bison=None, hyper=None, force_dry=False):
         pool_step(run, live, hyper)                      # carry on with domains already on their way to the Backup Pool
         if not retire:
             notice(EMPTY_KEY)
+            if len(b) < s["bench_target"]:
+                result["orders"] = ordering.top_up(run, live, allb)
+            _finish_ok(run, mode)
+            return result
+        wait = next_swap_at() if live else None
+        if wait:                                         # swaps are spaced out; pool steps above and bench orders carry on
+            notice(WAIT_KEY, f"{len(retire)} domain(s) in Retire are waiting for the next swap day, {wait[:10]}.")
+            result["skipped"] = "waiting"
             if len(b) < s["bench_target"]:
                 result["orders"] = ordering.top_up(run, live, allb)
             _finish_ok(run, mode)
