@@ -70,6 +70,7 @@ DEFAULT_SETTINGS = {
     "inbox_reply_warn_pct": 1.0,  # reply rate: lower is worse. Under 1.0% is the warning zone ...
     "inbox_window_min_sends": 200, # a 7/14-day health window needs this many sends, else the lifetime numbers are used
     "rotation_mode": "dry",       # off | dry (plan and log only) | live (really swaps in Bison). Stays dry until a person flips it
+    "rotation_every_days": 7,     # live swaps happen in one pass at most this often (Max, 2026-11-30: weekly)
     "rotation_daily_cap": 5,      # at most this many live swaps per day
     "rotation_mass_limit": 5,     # most domains swapped out in one pass: the worst ones go first, the rest wait (0 = no limit)
     "bench_target": 5,            # warmed, DNS-verified spare domains to keep ready
