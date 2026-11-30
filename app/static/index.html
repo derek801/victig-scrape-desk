@@ -212,6 +212,7 @@ td.hv:hover,td.hv:focus-visible{background:#f4f8ea}
   </details>
   <section class="card">
     <h2>Bench &amp; rotation <small id="rotNote"></small></h2>
+    <div class="filters" style="margin-bottom:12px"><button onclick="rotMode()" id="btnRotMode" hidden></button><span class="muted small" id="rotModeNote"></span></div>
     <div class="filters" style="margin-bottom:8px"><button onclick="rotTest('simulate')" id="btnSim">Run test (simulation)</button><button onclick="rotTest('dry')" id="btnDry">Check now (dry run on real data)</button><span class="muted small" id="rotTestNote">The simulation uses fake data and changes nothing. Check now reads your real Bison and Hypertide but only plans; nothing is swapped or bought.</span></div>
     <div class="filters" style="margin-bottom:8px"><button onclick="benchOrder()" id="btnOrder">Order bench domains…</button><label class="small muted">How many <input type="number" id="orderCount" min="1" max="50" value="1" style="width:60px"></label><span class="muted small">Shows the names, the plan and who the mailboxes are under, and asks you to confirm before anything is bought.</span></div>
     <div id="rotNotices"></div>
@@ -396,6 +397,21 @@ async function benchOrder(){
   }catch(e){out.innerHTML=`<div class="banner red">${esc(typeof e==="string"?e:e.detail||e.message||e.error||JSON.stringify(e))}</div>`}
   finally{btn.disabled=false}
 }
+async function rotMode(){
+  const out=$("rotTestOut"),mb=$("btnRotMode");
+  if(rotData&&rotData.mode==="live"){await api("/api/settings",{rotation_mode:"dry"});out.innerHTML=`<div class="banner green">Back to dry run. No new swaps will be made.</div>`;renderRotation(await api("/api/rotation"));return}
+  mb.disabled=true;mb.textContent="Checking real data…";
+  try{
+    const r=await api("/api/rotation/dry",{}),x=r.result||{};
+    if(x.skipped==="error"){out.innerHTML=`<div class="banner red">The check hit an error, so live swaps were not turned on. See the audit log below.</div>`;return}
+    const s=(await api("/api/state")).settings,sw=(x.swaps||[]).map(w=>`  ${w.out}  →  ${w.in}  (${w.campaigns} campaigns)`);
+    const now=sw.length?`It would swap these now:\n${sw.join("\n")}`:(x.retire||[]).length?`In Retire: ${x.retire.join(", ")}, but no swap is possible right now (${x.skipped==="cap"?"today's swap limit is reached":"no ready bench domain"}).`:"No domain is in Retire right now, so nothing would swap yet.";
+    if(!confirm(`Turn on LIVE swaps?\n\n${now}\n\nAt each scheduled check (every 6 hours), for domains in Retire (worst first, up to ${s.rotation_daily_cap} a day) the desk will:\n• add bench mailboxes to the campaigns, then take the old ones off (an active campaign is paused for a moment and resumed)\n• cancel the retired domain's Hypertide subscription and send it to the Backup Pool. The desk cannot undo a cancellation.\n\nAutomatic bench ordering is ${s.bench_autobuy?"ON: live mode also lets the desk BUY domains":"OFF: nothing is bought"}.\nThis has not yet run live, so check the audit log after the first swap.`))return;
+    await api("/api/settings",{rotation_mode:"live"});
+    out.innerHTML=`<div class="banner green">Live swaps are on. The first swaps happen at the next scheduled check, within about 6 hours.</div>`;
+  }catch(e){out.innerHTML=`<div class="banner red">${esc(typeof e==="string"?e:e.detail||e.message||e.error||JSON.stringify(e))}</div>`}
+  finally{mb.disabled=false;renderRotation(await api("/api/rotation"))}
+}
 async function rotTest(kind){
   const out=$("rotTestOut"),btn=$(kind==="dry"?"btnDry":"btnSim");btn.disabled=true;out.innerHTML=`<span class="muted">${kind==="dry"?"Checking real data (reads Bison campaigns and the Hypertide pool; can take a minute)…":"Running the simulation…"}</span>`;
   try{
@@ -429,6 +445,9 @@ function renderRotation(r){rotData=r;
   const mode={off:"Off",dry:"Dry run: plans and logs, changes nothing",live:"Live: swaps for real"}[r.mode]||r.mode,hb=r.heartbeat||{};
   const rn=hideable((r.notices||[]).map(t=>["amber",t,null,"margin-bottom:6px"]));$("rotNotices").innerHTML=rn.html+hiddenLink(rn.hidden);
   $("rotNote").textContent=mode+(r.error&&(r.candidates||[]).length?" · "+r.error:"");
+  const mb=$("btnRotMode"),isLive=r.mode==="live";
+  if(!mb.disabled){mb.hidden=false;mb.textContent=isLive?"Switch back to dry run":"Turn on live swaps…";mb.className=isLive?"":"primary"}
+  $("rotModeNote").textContent=isLive?"Live: at each scheduled check (every 6 hours), domains in Retire are swapped for ready bench domains.":"Nothing is swapped yet. Turning this on first shows what it would swap and asks you to confirm.";
   $("rotKpis").innerHTML=[[`${r.ready} / ${r.target}`,"Bench domains ready"],[fmt(r.short_by),"Short of target"],[`${r.swaps_today} / ${r.daily_cap}`,"Live swaps today / daily cap"],[fmt(hb.swaps_live),"Swaps, last 7 days"],[fmt(hb.swaps_planned_dry),"Would-be swaps (dry), 7 days"],[`${fmt(hb.errors)} / ${fmt(hb.errors_recovered)}`,"Errors / recovered, 7 days"]]
     .map(([v,l],i)=>`<div class="kpi"><div class="v" style="${i===1&&r.short_by?"color:var(--amber)":""}">${v}</div><div class="l">${l}</div></div>`).join("");
   const rows=(r.candidates||[]).map(c=>`<tr><td><b>${esc(c.domain)}</b></td><td><span class="pill ${c.ready?"healthy":"watch"}">${c.ready?"Ready":"Not yet"}</span></td><td class="small">${esc(c.reason||"warm and DNS verified")}</td><td>${c.warmup==null?"–":c.warmup}</td><td>${c.score==null?"–":c.score}</td><td>${c.mailboxes}</td><td>${c.dns_ok?"ok":"not verified"}</td><td class="muted small">${esc((c.eligible_at||"").slice(0,10))}</td></tr>`).join("");
@@ -461,7 +480,7 @@ function renderTrend(t){
     svg+=`<polyline fill="none" stroke="${col}" stroke-width="2" points="${seg.map(p=>x(p.day).toFixed(1)+","+y(p[k]).toFixed(1)).join(" ")}"/>`+seg.map(p=>`<circle cx="${x(p.day)}" cy="${y(p[k])}" r="3" fill="${col}"><title>${p.day}: ${k==="reply_pct"?"reply":"bounce"} ${p[k]}% (${fmt(k==="reply_pct"?p.replied:p.bounced)} of ${fmt(p.sent)} sent)</title></circle>`).join("")}
   $("trendChart").innerHTML=svg+`</svg><div class="legend"><span><span class="dot" style="background:var(--green)"></span>Reply rate</span><span><span class="dot" style="background:var(--red)"></span>Bounce rate</span>${t.reply_good_pct?`<span>dashed = ${t.reply_good_pct}% reply goal</span>`:""}<span><span class="dot" style="background:#7c3aed"></span>⇄ domains swapped out/in that day</span></div>`;
   $("trendNote").textContent=`each day's growth in sends, replies and bounces across live domains · days under ${t.min_sends} sends left off`;
-  $("trendSwaps").innerHTML=(t.swaps||[]).length?"<b>Swaps:</b> "+t.swaps.slice().reverse().map(w=>w.moves.map(m=>`${w.day.slice(5).replace("-","/")}: <span class="muted">out</span> ${esc(m.out)} <span class="muted">→ in</span> ${esc(m.in||"?")}`).join("; ")).join("; "):`<span class="muted">No domains swapped yet (rotation is still in dry-run mode).</span>`}
+  $("trendSwaps").innerHTML=(t.swaps||[]).length?"<b>Swaps:</b> "+t.swaps.slice().reverse().map(w=>w.moves.map(m=>`${w.day.slice(5).replace("-","/")}: <span class="muted">out</span> ${esc(m.out)} <span class="muted">→ in</span> ${esc(m.in||"?")}`).join("; ")).join("; "):`<span class="muted">No domains swapped yet.</span>`}
 async function inboxSync(){await api("/api/inbox/sync",{});$("inboxNote").textContent="syncing… (takes a couple of minutes)";setTimeout(loadInbox,20000)}
 function spark(v){if(!v||v.length<2)return "";const w=64,h=18,lo=Math.min(...v),hi=Math.max(...v),r=hi-lo||1;
   const pts=v.map((y,i)=>`${(i/(v.length-1)*w).toFixed(1)},${(h-2-(y-lo)/r*(h-4)).toFixed(1)}`).join(" ");
