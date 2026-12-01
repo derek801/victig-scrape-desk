@@ -1067,4 +1067,63 @@ try:
 except Exception:
     pass
 check(n0 > 0 and store.q1("SELECT COUNT(*) n FROM inbox_senders")["n"] == n0, "a failed refill leaves the old rows in place")
+
+# ---- what the page shows ----
+fresh()
+store.x("DELETE FROM slices WHERE region_id=1 AND titles IS NOT NULL")
+slicer.build_cycle(1, 1)
+sl = slicer.next_slice(1)
+slicer._learn_counties(slicer.counties_for(sl), json.loads(sl["bands"]), 40 * SN)
+rows0 = store.q("SELECT id,status,est FROM slices ORDER BY id")
+looked = runner.plan_for({"region_id": 1}, split=False)
+check(looked[0]["id"] == sl["id"] and looked[0]["will_split"] and store.q("SELECT id,status,est FROM slices ORDER BY id") == rows0,
+      "looking at the next slice changes nothing, and says it will be split")
+check(runner.plan_for({"region_id": 1})[0]["id"] != sl["id"], "launching still splits it")
+
+desk.need_user = lambda r: None
+late = (runner.local_now() - dt.timedelta(days=1)).replace(hour=23, minute=59)
+store.x("UPDATE counties SET geo_id='NONE', last_scraped=? WHERE fips='09007'", (store.iso(late.astimezone(dt.timezone.utc)),))
+cov = desk.coverage(None)
+check(cov["09007"][1] == 1 and cov["09007"][2] is False, "scraped late yesterday reads 1 day ago; an unlisted county is not marked searchable")
+
+clay.ensure()
+tab = [t for t in clay.overview() if t["account_key"] == "max"][0]
+clay.update(tab["id"], {"rows": 1000})
+ago_ = lambda h: store.iso(store.now() - dt.timedelta(hours=h))  # noqa: E731
+later = store.iso(store.now() + dt.timedelta(minutes=5))
+store.x("INSERT INTO runs(account_key,container_id,launched_at,finished_at,status,got,source) VALUES('max','c-mid',?,?,'finished',2500,'desk')", (ago_(1), later))
+store.x("INSERT INTO runs(account_key,container_id,launched_at,finished_at,status,got,source) VALUES('max','c-old',?,?,'finished',900,'hand')", (ago_(48), later))
+check([t for t in clay.overview() if t["id"] == tab["id"]][0]["rows"] == 3500,
+      "a run going when the count was set is added; an old run recorded late is not")
+try:
+    clay.update(tab["id"], {"rows": None})
+    bad = False
+except ValueError:
+    bad = True
+check(bad, "a row count that isn't a number is refused")
+
+store.kv_set("domain_lifecycle", {"x.com": {"state": "resting", "replaced_by": "bench.com"}})
+o = inbox.overview()
+x = {d["domain"]: d for d in o["domains"]}["x.com"]
+check(x["swapped_out"] and x["replaced_by"] == "bench.com" and o["zones"]["swapped"] == 1
+      and sum(o["zones"][z] for z in ("healthy", "watch", "danger", "retire", "new")) == len(o["domains"]) - 1,
+      "a swapped-out domain is counted as swapped out, not in a health zone")
+store.kv_set("domain_lifecycle", {})
+
+# A desk seeded before the county list was corrected: planning regions out, old counties in, Alaska ids filled
+store.x("UPDATE counties SET geo_id='NONE' WHERE fips IN ('02020','02110')")
+store.x("DELETE FROM counties WHERE state='Connecticut'")
+store.x("INSERT INTO counties(fips,state,county,population,geo_id,linkedin_text,region_id) VALUES('09110','Connecticut','Capitol Planning Region',991508,'NONE','x',1)")
+store.kv_set("mig_ct_ak_ids", None)
+seed.fix_unsearchable()
+ct = {r["fips"]: r["geo_id"] for r in store.q("SELECT fips, geo_id FROM counties WHERE state='Connecticut'")}
+check(len(ct) == 8 and "09110" not in ct and ct["09001"] == "102064941" and ct["09009"] == "",
+      "Connecticut is its eight counties; the planning regions are gone")
+check(store.q1("SELECT geo_id FROM counties WHERE fips='02020'")["geo_id"] == "105709386", "Anchorage gets an id")
+qd = {f for sl in store.q("SELECT counties FROM slices WHERE status='pending'") for f in json.loads(sl["counties"])}
+check("09001" in qd and "09009" not in qd, "listed Connecticut counties are queued; the two awaiting ids wait")
+store.x("UPDATE counties SET geo_id='555' WHERE fips='09001'")
+store.kv_set("mig_ct_ak_ids", None)
+seed.fix_unsearchable()
+check(store.q1("SELECT geo_id FROM counties WHERE fips='09001'")["geo_id"] == "555", "running the fix again keeps an id that works")
 print("all checks passed")

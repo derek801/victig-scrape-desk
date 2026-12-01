@@ -29,6 +29,7 @@ GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
 def _startup():
     store.init()
     seed.seed()
+    seed.fix_unsearchable()
     if not store.kv_get("mig_one_run_per_day"):        # one time: a saved higher limit drops to 1; later edits stick
         store.kv_set("mig_one_run_per_day", True)
         if store.settings()["max_launches_per_day"] > 1:
@@ -205,9 +206,11 @@ def state(request: Request):
                     "GROUP BY status", (r["id"], r["cycle"]))
         r["slices"] = {x["status"]: x["n"] for x in c}
         r["profiles_cycle"] = sum(x["got"] for x in c)
-        cov = store.q1("SELECT COUNT(*) n, SUM(population) pop, SUM(CASE WHEN geo_id='' THEN 1 ELSE 0 END) noid "
+        cov = store.q1("SELECT COUNT(*) n, SUM(population) pop, SUM(CASE WHEN geo_id='' THEN 1 ELSE 0 END) noid, "
+                       "SUM(CASE WHEN geo_id IN ('NONE','ERR') THEN 1 ELSE 0 END) unlisted "
                        "FROM counties WHERE region_id=?", (r["id"],))
         r["counties"], r["population"], r["counties_without_id"] = cov["n"], cov["pop"], cov["noid"]
+        r["counties_unlisted"] = cov["unlisted"]
         started = store.q1("SELECT MIN(started_at) t FROM slices WHERE region_id=? AND cycle=?", (r["id"], r["cycle"]))
         r["cycle_started"] = started["t"]
     accts = store.q("SELECT * FROM accounts ORDER BY enabled DESC, key")
@@ -216,10 +219,11 @@ def state(request: Request):
         a["clay_hold"] = clay.held(a["key"])
         a["running"] = store.q1("SELECT id, launched_at, slice_id FROM runs WHERE account_key=? AND "
                                 "status IN ('launched','running') AND source='desk'", (a["key"],))
-        plan = runner.plan_for(a) if a["region_id"] else None
+        plan = runner.plan_for(a, split=False) if a["region_id"] else None
         if plan:
             sl, url, cs = plan
             a["next"] = {"slice_id": sl["id"], "bands": json.loads(sl["bands"]), "est": sl["est"], "url": url,
+                         "will_split": sl["will_split"],
                          "counties": [c["linkedin_text"].replace(", United States", "") for c in cs]}
         last = store.q1("SELECT launched_at FROM runs WHERE account_key=? AND got>0 ORDER BY launched_at DESC LIMIT 1",
                         (a["key"],))
@@ -249,11 +253,12 @@ def state(request: Request):
 @app.get("/api/coverage")
 def coverage(request: Request):
     need_user(request)
-    now = store.now()
+    today = runner.local_now().date()
     out = {}
     for c in store.q("SELECT fips, region_id, last_scraped, geo_id FROM counties"):
-        days = (now - dt.datetime.fromisoformat(c["last_scraped"])).days if c["last_scraped"] else None
-        out[c["fips"]] = [c["region_id"], days, bool(c["geo_id"]), c["last_scraped"]]
+        # calendar days in the desk's time zone, so yesterday evening reads "yesterday", not "today"
+        days = (today - dt.date.fromisoformat(_day(c["last_scraped"]))).days if c["last_scraped"] else None
+        out[c["fips"]] = [c["region_id"], days, c["geo_id"] not in ("", "NONE", "ERR"), c["last_scraped"], c["geo_id"] == ""]
     return out
 
 

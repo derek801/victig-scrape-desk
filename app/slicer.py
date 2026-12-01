@@ -7,6 +7,7 @@ with band densities fitted from the team's own run history (scripts/calibrate.py
 nudged toward reality after every run. A slice that still overflows is split in two and re-queued.
 """
 import json
+import threading
 
 from . import store
 from .searchurl import BAND_ORDER
@@ -268,7 +269,25 @@ def current_est(slice_row):
     return _est(counties_for(slice_row), json.loads(slice_row["bands"]), titles, reg["factor"] or 1.0, ratios())
 
 
+def peek(region_id):
+    """The next queued slice with today's estimate, changing nothing. `will_split` says that it now looks over the cap
+    and will be broken up when it is launched."""
+    sl = next_slice(region_id)
+    if sl:
+        sl["est"] = current_est(sl)
+        sl["will_split"] = bool(sl["est"] > SN_CAP and _halves(sl))
+    return sl
+
+
+_split_lock = threading.Lock()
+
+
 def next_ready(region_id):
+    with _split_lock:                    # two callers splitting the same slice would queue its halves twice
+        return _next_ready(region_id)
+
+
+def _next_ready(region_id):
     """Next slice to launch. Re-estimates it first; if it now looks over Sales Nav's cap it is split
     (counties, bands, then titles) before launch rather than scraped blind and capped. A slice that can't
     shrink further goes ahead and returns the first 2,500."""

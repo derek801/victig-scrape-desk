@@ -269,11 +269,12 @@ def _schedule_next(key, gap_min):
 
 # ---- launching ---------------------------------------------------------------------------------
 
-def plan_for(acct):
-    """What this account would launch next: (slice, url, counties) or None."""
+def plan_for(acct, split=True):
+    """What this account would launch next: (slice, url, counties) or None. `split=False` only looks: the page uses
+    it so that viewing never changes the queue."""
     if not acct["region_id"]:
         return None
-    sl = slicer.next_ready(acct["region_id"])
+    sl = slicer.next_ready(acct["region_id"]) if split else slicer.peek(acct["region_id"])
     if not sl:
         return None
     cs = slicer.counties_for(sl)
