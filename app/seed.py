@@ -52,6 +52,39 @@ def load_counties():
     return len(rows)
 
 
+def fix_unsearchable():
+    """One time, on a desk seeded before the county list was corrected: LinkedIn lists Connecticut by its eight old
+    counties (not the nine planning regions the Census now uses) and Anchorage and Juneau by borough. Swap in the right
+    rows so those places are searched; counties still missing an id are looked up by geo.py."""
+    if store.kv_get("mig_ct_ak_ids"):
+        return
+    store.kv_set("mig_ct_ak_ids", True)
+    region_of = {st: rid for rid, _, _, states in REGIONS for st in states}
+    fixed = {"02020", "02110"}
+    have = {r["fips"]: r for r in store.q("SELECT fips, geo_id FROM counties WHERE state IN ('Connecticut','Alaska')")}
+    rows, drop = [], []
+    with open(config.SEED_DIR / "counties.csv", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if r["state"] != "Connecticut" and r["fips"] not in fixed:
+                continue
+            old = have.get(r["fips"])
+            if old and old["geo_id"] not in ("", "NONE", "ERR"):
+                continue                                    # already has a working id: leave it alone
+            rows.append((r["fips"], r["state"], r["county"], int(r["population"]), r["geo_id"], r["linkedin_text"],
+                         region_of.get(r["state"])))
+    new_ct = {r[0] for r in rows if r[1] == "Connecticut"}
+    if new_ct:
+        drop = [f for f in have if f.startswith("09") and f not in new_ct and
+                have[f]["geo_id"] in ("", "NONE", "ERR")]
+    store.xmany("DELETE FROM counties WHERE fips=?", [(f,) for f in drop])
+    store.xmany("INSERT OR REPLACE INTO counties(fips,state,county,population,geo_id,linkedin_text,region_id) "
+                "VALUES(?,?,?,?,?,?,?)", rows)
+    for rid in sorted({r[6] for r in rows if r[6]}):
+        reg = store.q1("SELECT cycle FROM regions WHERE id=?", (rid,))
+        slicer.build_cycle(rid, reg["cycle"])
+    store.log(f"counties corrected: {len(rows)} Connecticut/Alaska rows now searchable, {len(drop)} planning regions removed")
+
+
 def load_calibration():
     """Band densities fitted offline by scripts/calibrate.py from the team's run history."""
     p = config.SEED_DIR / "calibration.json"

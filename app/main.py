@@ -29,6 +29,7 @@ GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
 def _startup():
     store.init()
     seed.seed()
+    seed.fix_unsearchable()
     if not store.kv_get("mig_one_run_per_day"):        # one time: a saved higher limit drops to 1; later edits stick
         store.kv_set("mig_one_run_per_day", True)
         if store.settings()["max_launches_per_day"] > 1:

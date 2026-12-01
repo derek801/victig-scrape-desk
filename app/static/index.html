@@ -653,9 +653,9 @@ async function drawMap(){
   const cov=await api("/api/coverage");
   const W=975,H=610,path=d3.geoPath();
   const colors=Object.fromEntries(S.regions.map(r=>[r.id,r.color]));
-  // The map file predates Connecticut's planning regions and the split of Valdez-Cordova: draw each old shape from the
+  // The map file predates the split of Valdez-Cordova: draw each old shape from the
   // areas that now cover it.
-  const NOW={"09001":["09190","09120"],"09003":["09110"],"09005":["09160"],"09007":["09130"],"09009":["09170","09140"],"09011":["09180"],"09013":["09110"],"09015":["09150"],"02261":["02063","02066"]};
+  const NOW={"02261":["02063","02066"]};
   const look=id=>{if(cov[id])return cov[id];const p=(NOW[id]||[]).map(k=>cov[k]).filter(Boolean);if(!p.length)return null;
     const seen=p.filter(c=>c[3]).sort((a,b)=>a[1]-b[1])[0];return [p[0][0],seen?seen[1]:null,p.some(c=>c[2]),seen?seen[3]:null,p.some(c=>c[4])]};
   const fill=f=>{const c=look(f.id);if(!c||!c[0])return "#f1f3f7";if(!c[2]&&!c[3])return "#d4d7de";const days=c[1];const base=d3.color(colors[c[0]]);
