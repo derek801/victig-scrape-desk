@@ -1067,4 +1067,46 @@ try:
 except Exception:
     pass
 check(n0 > 0 and store.q1("SELECT COUNT(*) n FROM inbox_senders")["n"] == n0, "a failed refill leaves the old rows in place")
+
+# ---- what the page shows ----
+fresh()
+store.x("DELETE FROM slices WHERE region_id=1 AND titles IS NOT NULL")
+slicer.build_cycle(1, 1)
+sl = slicer.next_slice(1)
+slicer._learn_counties(slicer.counties_for(sl), json.loads(sl["bands"]), 40 * SN)
+rows0 = store.q("SELECT id,status,est FROM slices ORDER BY id")
+looked = runner.plan_for({"region_id": 1}, split=False)
+check(looked[0]["id"] == sl["id"] and looked[0]["will_split"] and store.q("SELECT id,status,est FROM slices ORDER BY id") == rows0,
+      "looking at the next slice changes nothing, and says it will be split")
+check(runner.plan_for({"region_id": 1})[0]["id"] != sl["id"], "launching still splits it")
+
+desk.need_user = lambda r: None
+late = (runner.local_now() - dt.timedelta(days=1)).replace(hour=23, minute=59)
+store.x("UPDATE counties SET last_scraped=? WHERE fips='09110'", (store.iso(late.astimezone(dt.timezone.utc)),))
+cov = desk.coverage(None)
+check(cov["09110"][1] == 1 and cov["09110"][2] is False, "scraped late yesterday reads 1 day ago; an unlisted county is not marked searchable")
+
+clay.ensure()
+tab = [t for t in clay.overview() if t["account_key"] == "max"][0]
+clay.update(tab["id"], {"rows": 1000})
+ago_ = lambda h: store.iso(store.now() - dt.timedelta(hours=h))  # noqa: E731
+later = store.iso(store.now() + dt.timedelta(minutes=5))
+store.x("INSERT INTO runs(account_key,container_id,launched_at,finished_at,status,got,source) VALUES('max','c-mid',?,?,'finished',2500,'desk')", (ago_(1), later))
+store.x("INSERT INTO runs(account_key,container_id,launched_at,finished_at,status,got,source) VALUES('max','c-old',?,?,'finished',900,'hand')", (ago_(48), later))
+check([t for t in clay.overview() if t["id"] == tab["id"]][0]["rows"] == 3500,
+      "a run going when the count was set is added; an old run recorded late is not")
+try:
+    clay.update(tab["id"], {"rows": None})
+    bad = False
+except ValueError:
+    bad = True
+check(bad, "a row count that isn't a number is refused")
+
+store.kv_set("domain_lifecycle", {"x.com": {"state": "resting", "replaced_by": "bench.com"}})
+o = inbox.overview()
+x = {d["domain"]: d for d in o["domains"]}["x.com"]
+check(x["swapped_out"] and x["replaced_by"] == "bench.com" and o["zones"]["swapped"] == 1
+      and sum(o["zones"][z] for z in ("healthy", "watch", "danger", "retire", "new")) == len(o["domains"]) - 1,
+      "a swapped-out domain is counted as swapped out, not in a health zone")
+store.kv_set("domain_lifecycle", {})
 print("all checks passed")

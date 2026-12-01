@@ -384,7 +384,14 @@ def overview():
     counts = {b: sum(1 for x in doms if x["band"] == b) for b in ("critical", "warn", "ok", "new")}
     reply_counts = {b: sum(1 for x in doms if x["reply_band"] == b) for b in ("critical", "warn", "ok", "new")}
     tot_replied = store.q1("SELECT COALESCE(SUM(replied),0) r FROM inbox_senders WHERE " + live_sql())["r"]
-    zones = {z: sum(1 for x in doms if x["health"]["zone"] == z) for z in ("healthy", "watch", "danger", "retire", "new")}
+    life = store.kv_get("domain_lifecycle") or {}
+    for x in doms:                       # already replaced by a bench domain: shown as such, not as still needing action
+        state = life.get(x["domain"], {})
+        x["swapped_out"] = state.get("state") in ("resting", "decommissioned")
+        x["replaced_by"] = state.get("replaced_by") if x["swapped_out"] else None
+    zones = {z: sum(1 for x in doms if x["health"]["zone"] == z and not x["swapped_out"])
+             for z in ("healthy", "watch", "danger", "retire", "new")}
+    zones["swapped"] = sum(1 for x in doms if x["swapped_out"])
     return {"domains": doms, "counts": counts, "zones": zones, "canceled": canceled_summary(), "weights": {**health.DEFAULT_WEIGHTS, **(s.get("health_weights") or {})}, "mailboxes": tot["n"], "disconnected": tot["disconnected"],
             "sent": tot["sent"], "bounced": tot["bounced"],
             "rate": round(tot["bounced"] / tot["sent"] * 100, 2) if tot["sent"] else None,

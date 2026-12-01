@@ -34,7 +34,10 @@ def ensure():
 def rows_used(t):
     if t["baseline_rows"] is None:
         return None
-    got = store.q1("SELECT COALESCE(SUM(got),0) g FROM runs WHERE account_key=? AND launched_at>?",
+    # A desk run still going when the count was set adds its rows when it finishes (better to count a few twice than to
+    # miss a whole run). Hand and history runs are recorded late, so for them the launch time is what counts.
+    got = store.q1("SELECT COALESCE(SUM(got),0) g FROM runs WHERE account_key=? AND "
+                   "(CASE WHEN source='desk' THEN COALESCE(finished_at, launched_at) ELSE launched_at END)>?",
                    (t["account_key"], t["baseline_at"]))["g"]
     return t["baseline_rows"] + got
 
@@ -116,8 +119,11 @@ def update(tid, patch):
     t = store.q1("SELECT * FROM clay_tables WHERE id=? AND active=1", (tid,))
     if not t:
         raise KeyError(tid)
-    if patch.get("rows") is not None:
-        rows = int(patch["rows"])
+    if "rows" in patch:
+        try:
+            rows = int(patch["rows"])
+        except (TypeError, ValueError):
+            raise ValueError("enter the row count as a whole number")
         if not 0 <= rows <= 2 * LIMIT:
             raise ValueError("row count out of range")
         store.x("UPDATE clay_tables SET baseline_rows=?, baseline_at=? WHERE id=?", (rows, store.iso(), tid))
