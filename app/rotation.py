@@ -227,7 +227,12 @@ def bench(hyper=None, fresh_dns=False):
         st = "payment_pending" if not o.get("paid") else "ready" if age >= s["bench_min_days"] else "warming_up"
         hts = ((store.kv_get("hypertide_orders") or {}).get(o["domain"]) or {}).get("status")
         base.append({"domain": o["domain"], "status": st, "score": None, "eligible_at": None, "source": "ordered", "age": age, "ht": hts})
+    life = lifecycle()
     for p in base:
+        state = life.get(p["domain"], {}).get("state")
+        # A domain already swapped in is sending, not waiting. A retired one only comes back through the recovery pool.
+        if state in ("active", "decommissioned") or (state == "resting" and p["source"] != "pool"):
+            continue
         rows = [x for x in senders.get(p["domain"], []) if x["status"] == "Connected"]
         scores = [x["warmup_score"] for x in rows if x["warmup_score"] is not None]
         warm = sum(scores) / len(scores) if scores else None
@@ -290,6 +295,8 @@ def run_cycle(bison=None, hyper=None, force_dry=False):
         result["retire"] = [d["domain"] for d in retire]
         result["mass_limit"] = s["rotation_mass_limit"]
         notice(MASS_KEY)
+        for key in (MASS_KEY, EMPTY_KEY):                # page notices now: drop any alert an older version left open
+            alerts.clear(key, quiet=True)
         if live:
             notice(WAIT_KEY)                             # a dry "Check now" leaves the waiting note alone
         allb = bench(hyper, fresh_dns=bool(retire))
@@ -358,13 +365,29 @@ def _pool_fail(run, mode, domain, q, why):
                            grace_min=0, remind_h=24, link="/#inbox")
 
 
+def _pool_wait(c):
+    """When a scheduled cancellation takes effect, if Hypertide reports a date that is still ahead, else None."""
+    try:
+        end = dt.datetime.fromisoformat(str((c.get("raw") or {}).get("billingEndDate")).replace("Z", "+00:00"))
+        return end if end > store.now() else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _pool_waiting(run, mode, domain, q, end):
+    q.update(state="cancelling", tries=0, note=f"cancellation takes effect {end.date().isoformat()}; the pool add follows")
+    alerts.clear(POOL_KEY + domain, f"{domain} is waiting for its cancellation date")
+    log(run, mode, "pool", domain, True, {"waiting": q["note"]})
+
+
 def pool_step(run, live, hyper, only=None):
     """Move retired domains toward the Backup Pool. Each pass does the next safe step per domain and remembers where it got to
     (kv `pool_queue`), so a pass that stops halfway just continues on the next one.
       active_order    -> cancel the subscription (partial, this domain only)           -> state `cancelling`
       cancelled_order -> add the order to the pool                                      -> state `in_pool`
       in_pool         -> done
-    Hypertide may only accept the pool add after the billing period ends, so a refused add is simply retried next pass.
+    Hypertide only accepts the pool add once the cancellation has taken effect (the end of the billing period), so until that
+    date the domain just waits: no failed tries, no alert.
     Dry mode only reads (classify) and logs what it would do. Never raises."""
     mode = "live" if live else "dry"
     queue = store.kv_get("pool_queue") or {}
@@ -380,6 +403,10 @@ def pool_step(run, live, hyper, only=None):
                 alerts.clear(POOL_KEY + domain, "in the Backup Pool")
                 log(run, mode, "pool", domain, True, {"state": "in_pool"})
                 done.append(domain)
+                continue
+            end = _pool_wait(c)
+            if end and q.get("state") == "cancelling" and st != "cancelled_order":
+                _pool_waiting(run, mode, domain, q, end)     # cancel already accepted: do not send it again
                 continue
             if st == "active_order":
                 oid, sid = hyper.order_of(domain)
@@ -411,10 +438,13 @@ def pool_step(run, live, hyper, only=None):
                     q["note"] = "cancelled, waiting for Hypertide to accept the pool add"   # normal while the billing period runs
                     q["tries"] = 1
                     log(run, mode, "pool", domain, True, {"waiting": note})
+                elif end and note.startswith("409"):
+                    _pool_waiting(run, mode, domain, q, end)
                 else:
                     _pool_fail(run, mode, domain, q, "pool add refused: " + note)
                 continue
-            _pool_fail(run, mode, domain, q, f"Hypertide does not list this as an order it can cancel or add ({c['raw']})")
+            kind = (c.get("raw") or {}).get("classification")
+            _pool_fail(run, mode, domain, q, f"Hypertide does not list this as an order it can cancel or add (state {kind!r}: {c['raw']})")
         except Exception as e:
             _pool_fail(run, mode, domain, q, "error: " + str(e)[:150])
     if live:
