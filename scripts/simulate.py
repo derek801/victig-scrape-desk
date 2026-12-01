@@ -868,4 +868,203 @@ check(quiet["zone"] == "healthy" and quiet["recent"]["reply_pct"] == 0.29 and qu
       "a quiet week of replies does not move a domain with a good lifetime reply rate; the week is still reported")
 spike = health.score_domain({**good, "recent": {"basis": "7d", "sent": 1700, "replied": 30, "bounced": 40}}, {**FL, "reply_good_pct": 1.0})
 check(spike["zone"] == "danger" and spike["capped"], "a bounce spike in the recent window still caps the domain at Danger")
+
+# ---- account safety and reliability ----
+desk.need_write = lambda r: None
+desk.user = lambda r: "test"
+
+
+def refused(fn, *a):
+    try:
+        fn(*a)
+        return None
+    except HTTPException as e:
+        return str(e.detail)
+
+
+def acct(key="max"):
+    return store.q1("SELECT * FROM accounts WHERE key=?", (key,))
+
+
+def fresh():
+    store.x("DELETE FROM runs")
+    store.x("UPDATE slices SET status='pending' WHERE status='running'")
+    store.x("UPDATE accounts SET status='ok', fail_streak=0, status_since=NULL, enabled=1, daily_budget=2000")
+    store.x("DELETE FROM clay_tables")
+    store.kv_set("alerts_open", {})
+    store.kv_set("hand_sync_at", store.iso())          # the 15-minute sync is not due: the pre-launch check must catch it
+    store.kv_set("breaker", None)
+    store.kv_set("pb_api_fail", None)
+
+
+runner.in_window = lambda t=None: True
+store.save_settings({"dry_run": False, "paused": False, "max_launches_per_day": 1})
+pb.container, pb.output, pb.launch = fake_container, fake_output, fake_launch
+pb.containers = lambda agent_id, limit=20: []
+STATE["containers"].clear()
+fresh()
+store.x("UPDATE accounts SET enabled=(key='max')")
+max_agent = acct()["agent_id"]
+
+
+def small_hand_run(agent_id, limit=20):
+    if agent_id != max_agent:
+        return []
+    STATE["containers"]["h1"] = {"agent": agent_id, "url": "https://www.linkedin.com/sales/search/people?query=x", "status": "finished", "total": 300}
+    return [{"id": "h1", "status": "finished", "exitCode": 0, "createdAt": store.now().timestamp() * 1000}]
+
+
+pb.containers = small_hand_run
+force_due()
+runner.tick()
+check(runner.account_today("max") == (1, 300) and not store.q("SELECT 1 FROM runs WHERE source='desk'"),
+      "a run finished by hand today counts: no second run from the desk")
+
+
+def unreadable(agent_id, limit=20):
+    raise pb.PBError("500 down")
+
+
+fresh()
+store.x("UPDATE accounts SET enabled=(key='max')")
+pb.containers = unreadable
+force_due()
+runner.tick()
+check(not store.q("SELECT 1 FROM runs"), "if today's runs can't be read, nothing is launched blind")
+
+fresh()
+store.x("UPDATE accounts SET enabled=(key='max')")
+STATE["containers"].clear()
+pb.containers = small_hand_run
+old_ms = (store.now() - dt.timedelta(days=3)).timestamp() * 1000
+
+
+def no_output(cid):
+    raise pb.PBError("404 gone")
+
+
+pb.output = no_output
+pb.containers = lambda agent_id, limit=20: [{"id": "old1", "status": "finished", "createdAt": old_ms}]
+force_due()
+runner.tick()
+check(len(store.q("SELECT 1 FROM runs WHERE source='desk'")) == 1, "an unreadable run from days ago does not block today's launch")
+pb.output = fake_output
+
+# Launch now tells the truth, and can't fire twice
+pb.containers = lambda agent_id, limit=20: []
+
+
+def rejected(agent_id, argument):
+    raise pb.PBError("401 bad key")
+
+
+fresh()
+pb.launch = rejected
+check("did not confirm" in (refused(desk.launch_now, "max", None) or "") and not store.q("SELECT 1 FROM runs"),
+      "Launch now reports a launch PhantomBuster refused")
+pb.launch = fake_launch
+fresh()
+check(refused(desk.launch_now, "max", None) is None and "already going" in runner.launch_one(acct()) and len(store.q("SELECT 1 FROM runs")) == 1,
+      "one launch per account at a time")
+
+
+class _Down:
+    status_code, text, ok = 503, "down", False
+
+
+posts = []
+_session_request, _sleep = pb._s.request, pb.time.sleep
+pb._s.request = lambda *a, **k: (posts.append(1), _Down())[1]
+pb.time.sleep = lambda s: None
+try:
+    pb._call("POST", "/agents/launch", retry=False, json={})
+except pb.PBError:
+    pass
+check(len(posts) == 1, "a launch that may have gone through is not sent again")
+pb._s.request, pb.time.sleep = _session_request, _sleep
+
+# a broken account stays in the daily check until a run really succeeds
+fresh()
+store.x("UPDATE accounts SET enabled=(key='max')")
+store.save_settings({"paused": True})
+runner.set_attention(acct(), "login expired")
+alerts.raise_alert("acct:max", "Max's phantom is stuck", grace_min=0)
+store.x("UPDATE accounts SET status_since=?", (store.iso(store.now() - dt.timedelta(days=1)),))
+runner.tick()
+check(acct()["status"] == "ok" and "acct:max" in alerts.due_alerts(), "the morning retry alone does not clear the alert")
+runner.set_ok(acct())
+runner.health_checks()
+check("acct:max" not in alerts.open_alerts(), "a successful run clears it")
+runner.set_attention(acct(), "login expired")
+runner.health_checks()
+store.x("UPDATE accounts SET enabled=0 WHERE key='max'")
+runner.health_checks()
+check("acct:max" not in alerts.open_alerts(), "switching the account off clears it")
+store.save_settings({"paused": False})
+
+# one unreadable run neither freezes the desk nor stays forever
+fresh()
+for key in ("blake", "max"):
+    runner.launch_one(acct(key))
+first, second = store.q("SELECT * FROM runs ORDER BY id")
+finish_all(total=1500)
+
+
+def half_broken(cid):
+    if cid == first["container_id"]:
+        raise pb.PBError("500 output unavailable")
+    return fake_output(cid)
+
+
+pb.output = half_broken
+runner.poll()
+state = {r["id"]: r["status"] for r in store.q("SELECT id,status FROM runs")}
+check(state[first["id"]] == "launched" and state[second["id"]] == "finished", "one unreadable run does not stop the others")
+store.x("UPDATE runs SET launched_at=? WHERE id=?", (store.iso(store.now() - dt.timedelta(hours=4)), first["id"]))
+stops.clear()
+runner.poll()
+check(store.q1("SELECT status FROM runs WHERE id=?", (first["id"],))["status"] == "failed" and not stops
+      and "stall:blake" in alerts.open_alerts(), "unreadable for 3 hours: cleared with an alert, nothing stopped")
+pb.output = fake_output
+
+# settings can't be saved in a state that breaks the page
+check(refused(desk.set_settings, None, {"window_start": ""}) and refused(desk.set_settings, None, {"window_start": "16:00"})
+      and refused(desk.set_settings, None, {"max_launches_per_day": 0}) and store.settings()["window_start"] == "09:00",
+      "blank or backwards window times and out-of-range numbers are refused")
+store.save_settings({"window_start": ""})
+check(runner._window(store.settings(), "window_start") == (9, 0), "an already-saved blank time falls back to the default")
+store.save_settings({"window_start": "09:00"})
+
+# moving a state to a region that does not exist changes nothing
+snap = lambda: (store.q("SELECT states FROM regions ORDER BY id"), store.q("SELECT fips,region_id FROM counties ORDER BY fips"))  # noqa: E731
+before = snap()
+check("no region 9" in refused(desk.move_state, None, {"state": "Florida", "region_id": 9}) and snap() == before,
+      "a wrong region number is refused before anything is written")
+
+# saving settings leaves the queue alone unless slicing changed; a rebuild keeps skips and title halves
+slicer.build_cycle(1, 1)
+queue = lambda: store.q("SELECT id FROM slices WHERE region_id=1 AND status='pending' ORDER BY seq")  # noqa: E731
+q0, s0 = queue(), store.settings()
+desk.set_settings(None, {"bands": s0["bands"], "target_results": s0["target_results"], "window_end": "15:00"})
+check(queue() == q0, "saving unchanged slice settings does not rebuild the queue")
+skip = slicer.next_slice(1)
+store.x("UPDATE slices SET status='skipped' WHERE id=?", (skip["id"],))
+base = slicer.next_slice(1)
+for status, titles in (("done", ["Recruiter"]), ("pending", ["HR"])):
+    store.x("INSERT INTO slices(region_id,cycle,seq,counties,bands,titles,est,status) VALUES(1,?,0.5,?,?,?,100,?)",
+            (base["cycle"], base["counties"], base["bands"], json.dumps(titles), status))
+desk.set_settings(None, {"target_results": 2000})
+pending = store.q("SELECT * FROM slices WHERE region_id=1 AND status='pending'")
+requeued = {(f, b) for p in pending if not p["titles"] for f in json.loads(p["counties"]) for b in json.loads(p["bands"])}
+check(not requeued & {(f, b) for f in json.loads(skip["counties"]) for b in json.loads(skip["bands"])}, "a rebuild does not bring back skipped searches")
+check(any(p["titles"] == json.dumps(["HR"]) for p in pending), "a rebuild keeps the other half of a title split")
+desk.set_settings(None, {"target_results": 2200})
+
+# a sync that fails part-way keeps the previous mailbox data
+n0 = store.q1("SELECT COUNT(*) n FROM inbox_senders")["n"]
+try:
+    store.replace_all("inbox_senders", "INSERT INTO inbox_senders(id,email) VALUES(?,?)", [(1, "a@x.com"), (1, "b@x.com")])
+except Exception:
+    pass
+check(n0 > 0 and store.q1("SELECT COUNT(*) n FROM inbox_senders")["n"] == n0, "a failed refill leaves the old rows in place")
 print("all checks passed")

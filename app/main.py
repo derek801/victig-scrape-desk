@@ -1,6 +1,7 @@
 """Scrape Desk: web app + scheduler for VICTIG's PhantomBuster Sales Nav scraping."""
 import datetime as dt
 import json
+import re
 import os
 import secrets
 import subprocess
@@ -278,10 +279,29 @@ EDITABLE = {"dry_run": bool, "paused": bool, "titles": list, "bands": list, "tar
             "bench_client_name": str, "bench_sender_names": list, "bench_inbox_quantity": int, "bench_min_days": int, "rotation_daily_cap": int, "rotation_every_days": int, "rotation_mass_limit": int, "bench_target": int, "bench_min_score": float}
 
 
+RANGES = {"target_results": (100, 2500), "max_counties_per_slice": (1, 500), "max_launches_per_day": (1, 20),
+          "regap_days": (0, 3650), "bench_order_max_per_day": (0, 100), "bench_min_days": (0, 365),
+          "rotation_daily_cap": (0, 100), "rotation_every_days": (0, 365), "rotation_mass_limit": (0, 100),
+          "bench_target": (0, 100), "bench_min_score": (0, 100)}
+
+
 @app.post("/api/settings")
 def set_settings(request: Request, patch: dict = Body(...)):
     need_write(request)
-    clean = {k: EDITABLE[k](v) for k, v in patch.items() if k in EDITABLE}
+    try:
+        clean = {k: EDITABLE[k](v) for k, v in patch.items() if k in EDITABLE}
+    except (TypeError, ValueError):
+        raise HTTPException(400, "one of the settings is not a valid value")
+    for k, (low, high) in RANGES.items():
+        if k in clean and not low <= clean[k] <= high:
+            raise HTTPException(400, f"{k.replace('_', ' ')} must be between {low} and {high}")
+    old = store.settings()
+    for k in ("window_start", "window_end"):
+        if k in clean and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", clean[k]):
+            raise HTTPException(400, "set both launch window times (HH:MM)")
+    if clean.get("window_start", old["window_start"]) >= clean.get("window_end", old["window_end"]) \
+            and {"window_start", "window_end"} & set(clean):
+        raise HTTPException(400, "the launch window must start before it ends")
     if "titles" in clean:
         clean["titles"] = [t.strip() for t in clean["titles"] if str(t).strip()]
         if not clean["titles"]:
@@ -292,7 +312,7 @@ def set_settings(request: Request, patch: dict = Body(...)):
         raise HTTPException(400, "rotation_mode must be off, dry or live")
     store.save_settings(clean)
     store.log(f"{user(request)} changed settings: {', '.join(f'{k}={v}' for k, v in clean.items())}")
-    if {"bands", "target_results", "max_counties_per_slice"} & set(clean):
+    if any(k in clean and clean[k] != old[k] for k in ("bands", "target_results", "max_counties_per_slice")):
         for r in store.q("SELECT id, cycle FROM regions"):
             slicer.build_cycle(r["id"], r["cycle"])
         store.log("rebuilt pending slices for every region")
@@ -442,7 +462,11 @@ def launch_now(key: str, request: Request):
         raise HTTPException(400, "Breaker is tripped. Reset it first.")
     if store.q1("SELECT 1 FROM runs WHERE account_key=? AND status IN ('launched','running')", (key,)):
         raise HTTPException(400, "A run is already going for this account.")
-    runner.launch_one(a)
+    if not a:
+        raise HTTPException(404)
+    why = runner.launch_one(a)
+    if why:
+        raise HTTPException(400, why)
     store.log(f"{user(request)} launched {a['name']} by hand")
     return {"ok": True}
 
@@ -478,8 +502,15 @@ def slice_action(sid: int, action: str, request: Request):
 def move_state(request: Request, body: dict = Body(...)):
     """Move a state to another region (end of that region's list); both regions' pending queues rebuild."""
     need_write(request)
-    st, to = body["state"], int(body["region_id"])
+    try:
+        st, to = str(body["state"]), int(body["region_id"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(400, "pick a state and a region number")
     regions = store.q("SELECT * FROM regions")
+    if to not in {r["id"] for r in regions}:                    # checked before anything is written
+        raise HTTPException(400, f"there is no region {to}")
+    if not any(st in json.loads(r["states"]) for r in regions):
+        raise HTTPException(400, f"unknown state: {st}")
     frm = None
     for r in regions:
         states = json.loads(r["states"])

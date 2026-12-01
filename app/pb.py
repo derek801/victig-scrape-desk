@@ -21,13 +21,16 @@ def _h():
     return {"X-Phantombuster-Key-1": config.PB_API_KEY, "Accept": "application/json"}
 
 
-def _call(method, path, **kw):
+def _call(method, path, retry=True, **kw):
+    """`retry=False` for requests that must not be repeated: after a timeout or a 5xx the server may have acted."""
     last = None
     for attempt in range(3):
         try:
             r = _s.request(method, BASE + path, headers=_h(), timeout=60, **kw)
             if r.status_code >= 500 or r.status_code == 429:
                 last = PBError(f"{r.status_code} {r.text[:200]}")
+                if not retry and r.status_code != 429:       # 429 = refused, safe to ask again
+                    break
                 time.sleep(3 * (attempt + 1))
                 continue
             if not r.ok:
@@ -35,6 +38,8 @@ def _call(method, path, **kw):
             return r.json() if r.text else {}
         except requests.RequestException as e:
             last = PBError(str(e))
+            if not retry:
+                break
             time.sleep(3 * (attempt + 1))
     raise last
 
@@ -51,7 +56,7 @@ def agent_argument(agent_id):
 
 def launch(agent_id, argument):
     """Launch with a one-off argument; the agent's saved argument is left as it was."""
-    r = _call("POST", "/agents/launch", json={"id": agent_id, "argument": argument})
+    r = _call("POST", "/agents/launch", retry=False, json={"id": agent_id, "argument": argument})
     cid = r.get("containerId")
     if not cid:
         raise PBError(f"launch returned no containerId: {r}")

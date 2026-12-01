@@ -27,12 +27,19 @@ def _hm(s):
     return int(h), int(m)
 
 
+def _window(s, key):
+    try:
+        return _hm(s[key])
+    except (ValueError, AttributeError):             # a blank or mangled saved time must not stop the scheduler
+        return _hm(store.DEFAULT_SETTINGS[key])
+
+
 def in_window(t=None):
     s = store.settings()
     t = t or local_now()
     if s["weekdays_only"] and t.weekday() >= 5:
         return False
-    return _hm(s["window_start"]) <= (t.hour, t.minute) < _hm(s["window_end"])
+    return _window(s, "window_start") <= (t.hour, t.minute) < _window(s, "window_end")
 
 
 def today_start_utc():
@@ -41,11 +48,11 @@ def today_start_utc():
 
 
 def account_today(key):
-    """(desk launches today, profiles today from every run on this account incl. hand-launched ones).
-    The profile budget counts hand runs too: LinkedIn sees one account, whoever pressed the button."""
-    r = store.q1("SELECT SUM(CASE WHEN source='desk' THEN 1 ELSE 0 END) n, COALESCE(SUM(got),0) got FROM runs "
-                 "WHERE account_key=? AND launched_at>=?", (key, today_start_utc()))
-    return r["n"] or 0, r["got"]
+    """(runs today, profiles today), counting every run on this account including hand-launched ones, for both the
+    run limit and the profile budget: LinkedIn sees one account, whoever pressed the button."""
+    r = store.q1("SELECT COUNT(*) n, COALESCE(SUM(got),0) got FROM runs WHERE account_key=? AND launched_at>=?",
+                 (key, today_start_utc()))
+    return r["n"], r["got"]
 
 
 def sync_hand_runs():
@@ -56,35 +63,53 @@ def sync_hand_runs():
     store.kv_set("hand_sync_at", store.iso())
     # First pass on a fresh database: whatever PhantomBuster already holds is history, not "new hand launches".
     backfill = not store.kv_get("runs_backfilled")
-    added = 0
-    known = {r["container_id"] for r in store.q("SELECT container_id FROM runs")}
-    by_geo = {r["geo_id"]: r["fips"] for r in store.q("SELECT geo_id, fips FROM counties WHERE geo_id NOT IN ('', 'NONE')")}
+    added, failed = 0, False
     for a in store.q("SELECT * FROM accounts WHERE agent_id IS NOT NULL"):
-        try:
-            cs = pb.containers(a["agent_id"], limit=50 if backfill else 10)
-        except pb.PBError:
-            return
-        for c in cs:
-            cid = str(c.get("id"))
-            if cid in known or c.get("status") != "finished":
-                continue
-            p = pb.parse_output(pb.output(cid))
-            launched = dt.datetime.fromtimestamp(c["createdAt"] / 1000, dt.timezone.utc)
-            store.x("INSERT OR IGNORE INTO runs(account_key,container_id,url,launched_at,finished_at,status,exit_code,"
-                    "total,got,errors,source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                    (a["key"], cid, p["url"], store.iso(launched), store.iso(), "finished" if c.get("exitCode") == 0 else "failed",
-                     c.get("exitCode"), p["total"], p["got"], json.dumps(p["errors"]), "history" if backfill else "hand"))
-            if p["url"] and p["got"]:
-                fips = [by_geo[g] for g, _ in searchurl.parse(p["url"])["regions"] if g in by_geo]
-                if fips:
-                    store.x("UPDATE counties SET last_scraped=MAX(COALESCE(last_scraped,''), ?) WHERE fips IN (%s)"
-                            % ",".join("?" * len(fips)), [store.iso(launched)] + fips)
-            added += 1
-            if not backfill:
-                store.log(f"{a['name']}: hand-launched run recorded ({p['got']:,} profiles)")
-    if backfill:
+        try:                                         # one unreadable account must not hide the others' runs
+            n, unread_today = sync_account(a, backfill)
+            added += n
+            failed = failed or unread_today
+        except Exception as e:
+            failed = True
+            store.log(f"{a['name']}: could not read hand-launched runs: {str(e)[:150]}", "warn")
+    if backfill and not failed:
         store.kv_set("runs_backfilled", store.iso())
         store.log(f"first sync: {added} past PhantomBuster runs loaded as history")
+
+
+def sync_account(a, backfill=False):
+    """Record this account's finished PhantomBuster runs that the desk doesn't know about yet.
+    Returns (how many were recorded, whether one of today's runs could not be read). An older run that can't be read is
+    passed over, so it can never hold the account up."""
+    added, unread_today = 0, False
+    by_geo = None
+    for c in pb.containers(a["agent_id"], limit=50 if backfill else 10):
+        cid = str(c.get("id"))
+        if c.get("status") != "finished" or store.q1("SELECT 1 FROM runs WHERE container_id=?", (cid,)):
+            continue
+        launched = dt.datetime.fromtimestamp((c.get("createdAt") or 0) / 1000, dt.timezone.utc)
+        try:
+            p = pb.parse_output(pb.output(cid))
+        except pb.PBError as e:
+            store.log(f"{a['name']}: could not read run {cid}: {str(e)[:150]}", "warn")
+            unread_today = unread_today or store.iso(launched) >= today_start_utc()
+            continue
+        store.x("INSERT OR IGNORE INTO runs(account_key,container_id,url,launched_at,finished_at,status,exit_code,"
+                "total,got,errors,source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (a["key"], cid, p["url"], store.iso(launched), store.iso(), "finished" if c.get("exitCode") == 0 else "failed",
+                 c.get("exitCode"), p["total"], p["got"], json.dumps(p["errors"]), "history" if backfill else "hand"))
+        if p["url"] and p["got"]:
+            if by_geo is None:
+                by_geo = {r["geo_id"]: r["fips"] for r in
+                          store.q("SELECT geo_id, fips FROM counties WHERE geo_id NOT IN ('', 'NONE')")}
+            fips = [by_geo[g] for g, _ in searchurl.parse(p["url"])["regions"] if g in by_geo]
+            if fips:
+                store.x("UPDATE counties SET last_scraped=MAX(COALESCE(last_scraped,''), ?) WHERE fips IN (%s)"
+                        % ",".join("?" * len(fips)), [store.iso(launched)] + fips)
+        added += 1
+        if not backfill:
+            store.log(f"{a['name']}: hand-launched run recorded ({p['got']:,} profiles)")
+    return added, unread_today
 
 
 # ---- breaker -----------------------------------------------------------------------------------
@@ -138,8 +163,10 @@ def health_checks():
     bad = [a for a in accts if a["status"] == "attention"]
     for a in bad:
         alerts.raise_alert(f"acct:{a['key']}", f"{a['name']}'s phantom is stuck: {a['status_note']}", grace_min=60)
-    for a in accts:
-        if a["status"] != "attention":
+    # The alert stays until a run actually succeeds (set_ok). The morning retry alone does not clear it: it marks the
+    # account ok with a fail streak, so the 10am check still hears about it. A switched-off account stops alerting.
+    for a in store.q("SELECT * FROM accounts"):
+        if not a["enabled"] or (a["status"] != "attention" and not a["fail_streak"]):
             alerts.clear(f"acct:{a['key']}")
     if len(bad) >= BREAKER_ACCOUNTS:
         trip(f"{len(bad)} accounts failing at once ({', '.join(a['name'] for a in bad)})")
@@ -149,20 +176,23 @@ def health_checks():
 
 def poll():
     for run in store.q("SELECT * FROM runs WHERE status IN ('launched','running') AND source='desk'"):
-        try:
-            c = pb.container(run["container_id"])
-        except pb.PBError as e:
-            store.log(f"poll {run['container_id']}: {e}", "warn")
-            continue
-        status = c.get("status")
-        if status == "running" or status == "starting" or status == "queued":
+        try:                                         # one unreadable run must not stop the others, or all launches
+            _poll_one(run)
+        except Exception as e:
+            store.log(f"poll {run['container_id']}: {str(e)[:200]}", "warn")
             if _hours_since(run["launched_at"]) >= STALL_HOURS:
-                stalled(run)
-                continue
-            if run["status"] != "running":
-                store.x("UPDATE runs SET status='running' WHERE id=?", (run["id"],))
-            continue
-        finish(run, c)
+                stalled(run, "could not be read from PhantomBuster", stop=False)
+
+
+def _poll_one(run):
+    c = pb.container(run["container_id"])
+    if c.get("status") in ("running", "starting", "queued"):
+        if _hours_since(run["launched_at"]) >= STALL_HOURS:
+            stalled(run)
+        elif run["status"] != "running":
+            store.x("UPDATE runs SET status='running' WHERE id=?", (run["id"],))
+        return
+    finish(run, c)
 
 
 def _hours_since(iso):
@@ -172,24 +202,25 @@ def _hours_since(iso):
         return 0
 
 
-def stalled(run):
+def stalled(run, why="was still reported running", stop=True):
     """PhantomBuster still calls this run 'running' long after any real run would be over (it has happened: a run showed
     running for five days with no output while the phantom itself was idle). Free the account: ask PhantomBuster to stop,
     fail the run, put the slice back in line, and raise an alert so the daily check hears about it."""
     acct = store.q1("SELECT * FROM accounts WHERE key=?", (run["account_key"],))
     sl = store.q1("SELECT * FROM slices WHERE id=?", (run["slice_id"],))
     hrs = round(_hours_since(run["launched_at"]))
-    try:
-        pb.stop(acct["agent_id"])
-    except pb.PBError as e:
-        store.log(f"{acct['name']}: stop request failed: {str(e)[:150]}", "warn")
+    if stop:                                         # not for unreadable runs: stopping could hit a newer, good run
+        try:
+            pb.stop(acct["agent_id"])
+        except pb.PBError as e:
+            store.log(f"{acct['name']}: stop request failed: {str(e)[:150]}", "warn")
     store.x("UPDATE runs SET status='failed', finished_at=?, errors=? WHERE id=?",
-            (store.iso(), json.dumps([f"stalled: PhantomBuster still reported running after {hrs} hours"]), run["id"]))
+            (store.iso(), json.dumps([f"stalled: the run {why} after {hrs} hours"]), run["id"]))
     if sl:
         store.x("UPDATE slices SET status='pending', attempts=COALESCE(attempts,0)+1, note=? WHERE id=?",
                 (f"run stalled on PhantomBuster after {hrs}h", sl["id"]))
-    store.log(f"{acct['name']}: run {run['container_id']} was still 'running' after {hrs} hours; cleared it, slice {run['slice_id']} goes back in line", "warn")
-    alerts.raise_alert(f"stall:{acct['key']}", f"{acct['name']}'s PhantomBuster run was stuck 'running' for {hrs} hours. The desk cleared it "
+    store.log(f"{acct['name']}: run {run['container_id']} {why} after {hrs} hours; cleared it, slice {run['slice_id']} goes back in line", "warn")
+    alerts.raise_alert(f"stall:{acct['key']}", f"{acct['name']}'s PhantomBuster run was stuck: it {why} after {hrs} hours. The desk cleared it "
                        "and will try again.", grace_min=0, remind_h=24)
     _schedule_next(acct["key"], (10, 30))
 
@@ -265,7 +296,7 @@ def due(acct):
     # without leaving its slice half done), so one big slice a day, or several small ones.
     if got:
         sl = slicer.next_slice(acct["region_id"]) if acct["region_id"] else None
-        if sl and got + min(sl["est"], slicer.SN_CAP) > acct["daily_budget"] * 1.25:
+        if sl and got + min(slicer.current_est(sl), slicer.SN_CAP) > acct["daily_budget"] * 1.25:
             return False
     if store.q1("SELECT 1 FROM runs WHERE account_key=? AND status IN ('launched','running')", (acct["key"],)):
         return False
@@ -277,12 +308,29 @@ def due(acct):
     return store.now() >= dt.datetime.fromisoformat(nla)
 
 
+_launch_locks = {}
+
+
 def launch_one(acct):
+    """Launch this account's next slice. Returns None when a run started, else why it didn't (in plain words).
+    One launch per account at a time, so a double click or a click during a scheduler tick can't start two."""
+    lock = _launch_locks.setdefault(acct["key"], threading.Lock())
+    if not lock.acquire(blocking=False):
+        return "A launch is already in progress for this account."
+    try:
+        return _launch(acct)
+    finally:
+        lock.release()
+
+
+def _launch(acct):
+    if store.q1("SELECT 1 FROM runs WHERE account_key=? AND status IN ('launched','running')", (acct["key"],)):
+        return "A run is already going for this account."
     plan = plan_for(acct)
     if not plan and slicer.maybe_restart(acct["region_id"]):
         plan = plan_for(acct)
     if not plan:
-        return
+        return "Nothing is queued for this account's region."
     sl, url, cs = plan
     try:
         latest = pb.containers(acct["agent_id"], limit=1)
@@ -290,7 +338,7 @@ def launch_one(acct):
             age_h = (time.time() * 1000 - (latest[0].get("createdAt") or time.time() * 1000)) / 3.6e6
             if age_h < STALL_HOURS:                          # a rep launched it by hand; wait
                 _schedule_next(acct["key"], (20, 40))
-                return
+                return "PhantomBuster already has a run going for this account."
             store.log(f"{acct['name']}: ignoring a PhantomBuster run that has said 'running' for {round(age_h)} hours", "warn")
         arg = pb.agent_argument(acct["agent_id"])
         arg.update({"inputType": "salesNavigatorSearchUrl", "salesNavigatorSearchUrl": url,
@@ -299,7 +347,7 @@ def launch_one(acct):
     except pb.PBError as e:
         _api_failure(e)
         _schedule_next(acct["key"], (15, 30))
-        return
+        return f"PhantomBuster did not confirm the launch: {str(e)[:200]}"
     store.kv_set("pb_api_fail", None)
     alerts.clear("pb_api")
     store.x("UPDATE slices SET status='running', started_at=COALESCE(started_at, ?) WHERE id=?", (store.iso(), sl["id"]))
@@ -308,6 +356,7 @@ def launch_one(acct):
     names = ", ".join(c["linkedin_text"].split(",")[0] for c in cs[:3]) + (f" +{len(cs) - 3}" if len(cs) > 3 else "")
     store.log(f"{acct['name']}: launched slice {sl['id']} ({names}; bands {','.join(json.loads(sl['bands']))}; "
               f"est {sl['est']:,}" + (f"; titles {', '.join(json.loads(sl['titles']))}" if sl["titles"] else "") + ")")
+    return None
 
 
 def _api_failure(e):
@@ -332,8 +381,22 @@ def tick():
     if s["paused"] or s["dry_run"] or breaker() or not config.PB_API_KEY:
         return
     for acct in store.q("SELECT * FROM accounts WHERE enabled=1 ORDER BY key"):
-        if due(acct):
-            launch_one(acct)
+        try:
+            if not due(acct):
+                continue
+            try:
+                unread = sync_account(acct)[1]   # a run someone just finished by hand counts toward today's limit
+            except pb.PBError as e:          # can't tell what already ran today: don't launch blind
+                _api_failure(e)
+                _schedule_next(acct["key"], (15, 30))
+                continue
+            if unread:
+                _schedule_next(acct["key"], (15, 30))
+                continue
+            if due(acct):
+                launch_one(acct)
+        except Exception:
+            store.log(f"{acct['name']}: launch check crashed: " + traceback.format_exc()[-600:], "error")
 
 
 def loop():

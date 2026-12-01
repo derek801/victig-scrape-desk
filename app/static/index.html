@@ -342,7 +342,7 @@ function renderAccounts(){
     const regSel=`<select onchange="act('/api/accounts/${a.key}',{region_id:+this.value||null})"><option value="">–</option>${S.regions.map(r=>`<option value="${r.id}" ${r.id===a.region_id?"selected":""}>${esc(r.name)}</option>`).join("")}</select>`;
     const acts=[`<button onclick="act('/api/accounts/${a.key}',{enabled:${!a.enabled}})">${a.enabled?"Turn off":"Turn on"}</button>`];
     if(a.enabled&&a.status!=="ok")acts.push(`<button onclick="act('/api/accounts/${a.key}',{clear_attention:true})">Mark fixed</button>`);
-    if(a.enabled&&a.next)acts.push(`<button ${S.settings.dry_run||a.running?"disabled":""} title="${S.settings.dry_run?"Turn dry run off first":"Launch the next slice now"}" onclick="if(confirm('Launch ${esc(a.name)}\\'s next slice now?'))act('/api/accounts/${a.key}/launch-now',{})">Launch now</button>`);
+    if(a.enabled&&a.next)acts.push(`<button ${S.settings.dry_run||a.running?"disabled":""} title="${S.settings.dry_run?"Turn dry run off first":"Launch the next slice now"}" onclick="if(confirm('Launch ${esc(a.name)}\\'s next slice now?${a.today_runs?" It has already run today, so this adds another run.":""}'))act('/api/accounts/${a.key}/launch-now',{})">Launch now</button>`);
     return `<tr><td><span class="dot" style="background:${ACOL[a.key]||"#999"}"></span><b>${esc(a.name)}</b><div class="small muted">last scrape ${ago(a.last_scrape)}</div></td>
       <td>${regSel}</td><td>${st}${hold}${run}</td>
       <td>${fmt(a.today_got)} <span class="muted small">/ ${fmt(a.daily_budget)}</span><div class="bar"><i style="width:${pct}%"></i></div><div class="small muted">${a.today_runs} run${a.today_runs===1?"":"s"} today</div></td>
