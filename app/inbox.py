@@ -170,8 +170,7 @@ def sync():
                  s.get("interested_leads_count") or 0, wu.get(s["id"])) for s in senders]
         if len(rows) < 10:
             raise RuntimeError(f"Bison returned only {len(rows)} sender emails; keeping the previous data")
-        store.x("DELETE FROM inbox_senders")
-        store.xmany("INSERT INTO inbox_senders(id,email,domain,status,warmup,daily_limit,sent,bounced,replied,interested,warmup_score) "
+        store.replace_all("inbox_senders", "INSERT OR REPLACE INTO inbox_senders(id,email,domain,status,warmup,daily_limit,sent,bounced,replied,interested,warmup_score) "
                     "VALUES(?,?,?,?,?,?,?,?,?,?,?)", rows)
         if config.HYPERTIDE_API_KEY:
             try:

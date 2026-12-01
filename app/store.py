@@ -147,6 +147,19 @@ def xmany(sql, rows):
         conn().commit()
 
 
+def replace_all(table, insert_sql, rows):
+    """Empty `table` and refill it in one transaction: readers see the old rows or the new ones, never a half."""
+    with _lock:
+        c = conn()
+        try:
+            c.execute(f"DELETE FROM {table}")
+            c.executemany(insert_sql, rows)
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+
+
 def kv_get(k, default=None):
     r = q1("SELECT v FROM kv WHERE k=?", (k,))
     return json.loads(r["v"]) if r else default

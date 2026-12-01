@@ -88,9 +88,21 @@ def build_cycle(region_id, cycle):
     # (county, band) pairs this cycle already scraped or is scraping are never queued again
     covered = {}
     for sl in store.q("SELECT counties,bands FROM slices WHERE region_id=? AND cycle=? AND status IN "
-                      "('done','capped','running')", (region_id, cycle)):
+                      "('done','capped','running','skipped')", (region_id, cycle)):
         for f in json.loads(sl["counties"]):
             covered.setdefault(f, set()).update(json.loads(sl["bands"]))
+    # A queued title-group half can't be recreated from counties and bands (its other half may be done), so keep it
+    # as it is while its counties are still in this region.
+    here = {r["fips"] for r in store.q("SELECT fips FROM counties WHERE region_id=?", (region_id,))}
+    keep = []
+    for sl in store.q("SELECT id,counties,bands FROM slices WHERE region_id=? AND cycle=? AND status='pending' "
+                      "AND titles IS NOT NULL", (region_id, cycle)):
+        fips, left = json.loads(sl["counties"]), [b for b in json.loads(sl["bands"]) if b in bands]
+        if left and set(fips) <= here:
+            keep.append(sl["id"])
+            store.x("UPDATE slices SET bands=? WHERE id=?", (json.dumps(left), sl["id"]))
+            for f in fips:
+                covered.setdefault(f, set()).update(left)
     out, cur, cur_est, cur_state = [], [], 0, None
 
     def flush():
@@ -121,7 +133,8 @@ def build_cycle(region_id, cycle):
         cur.append(r["fips"])
         cur_est += e_all
     flush()
-    store.x("DELETE FROM slices WHERE region_id=? AND cycle=? AND status='pending'", (region_id, cycle))
+    store.x("DELETE FROM slices WHERE region_id=? AND cycle=? AND status='pending' AND id NOT IN (%s)"
+            % ",".join("?" * len(keep)), [region_id, cycle] + keep)
     base = (store.q1("SELECT MAX(seq) m FROM slices WHERE region_id=? AND cycle=?", (region_id, cycle))["m"] or 0)
     store.xmany("INSERT INTO slices(region_id,cycle,seq,counties,bands,est,status) VALUES(?,?,?,?,?,?, 'pending')",
                 [(region_id, cycle, base + i + 1, json.dumps(c), json.dumps(b), e) for i, (c, b, e) in enumerate(out)])
