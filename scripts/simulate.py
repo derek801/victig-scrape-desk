@@ -549,12 +549,20 @@ store.kv_set("domain_lifecycle", life)
 r = rotation.run_cycle(bison, hyper)
 check(r["skipped"] == "cap" and len(bison.calls) == n_calls, "daily cap stops a second swap")
 store.save_settings({"rotation_every_days": 7})
+check("bench1.com" not in [c["domain"] for c in rotation.bench(hyper)] and rotation.bench_status(hyper)["ready"] == 0,
+      "a swapped-in domain leaves the bench, so it is never used twice")
+store.kv_set("domain_lifecycle", {"bench1.com": {"state": "resting"}})
+check("bench1.com" in [c["domain"] for c in rotation.bench(hyper)], "a retired domain can come back through the recovery pool")
+store.kv_set("domain_lifecycle", life)
 # no ready bench -> alert, nothing swapped
+alerts.raise_alert(rotation.MASS_KEY, "45 domains hit Retire at once", grace_min=0)
 store.x("DELETE FROM rotation_log")
 r = rotation.run_cycle(bison, FakeHyper([]))
+check(rotation.MASS_KEY not in alerts.open_alerts(), "an old too-many-in-Retire alert is cleared")
 check(r["skipped"] == "bench-empty" and "no ready domain" in " ".join(rotation.bench_status(FakeHyper([]))["notices"]) and alerts.due_alerts() == {},
       "empty bench shows a notice on the page, and is not an alert for the 10am check")
 # DNS broken at swap time -> candidate rejected
+store.kv_set("domain_lifecycle", {})
 inbox.fetch_dns = lambda d: {"spf": False, "dmarc": True, "mx": True, "dkim": True}
 check(rotation.bench(hyper, fresh_dns=True)[0]["ready"] is False, "replacement with broken DNS is not used")
 inbox.fetch_dns = lambda d: dict(dns_ok)
@@ -808,6 +816,30 @@ check(any("stuck.com" in a for a in alerts.open_alerts()), "repeated refusals ra
 h2.state = "in_pool"
 rotation.pool_step("s9", True, h2)
 check(not any("stuck.com" in a for a in alerts.open_alerts()), "the alert clears once the domain is in the pool")
+# a scheduled cancellation: wait for its date with no failed tries or alert, and never cancel twice
+class Scheduled(FakeHyper):
+    ends = (store.now() + dt.timedelta(days=9)).isoformat(timespec="seconds")
+
+    def classify(self, domain):
+        state = "other" if self.cancels else "active_order"
+        return {"state": state, "order_id": "rec" + domain, "raw": {"billingEndDate": self.ends if self.cancels else None}}
+
+    def cancel(self, oid, sid):
+        self.cancels += 1
+        return True, "200 marked for cancellation"
+
+
+rotation.enqueue_pool("later.com")
+h4 = Scheduled([]); h4.add_answers = [(False, "409 Cancel the active subscription first")]
+for i in range(rotation.POOL_GIVE_UP + 3):
+    rotation.pool_step(f"w{i}", True, h4, only={"later.com"})
+q = store.kv_get("pool_queue")["later.com"]
+check(h4.cancels == 1 and q["tries"] == 0 and "takes effect" in q["note"] and not [a for a in alerts.open_alerts() if "later.com" in a],
+      "a domain waiting for its cancellation date raises nothing")
+h4.ends = (store.now() - dt.timedelta(days=1)).isoformat(timespec="seconds")
+for i in range(rotation.POOL_GIVE_UP):
+    rotation.pool_step(f"y{i}", True, h4, only={"later.com"})
+check(any("later.com" in a for a in alerts.open_alerts()), "still stuck after the cancellation date: a person is told")
 # dry mode reads and plans, changes nothing
 rotation.enqueue_pool("plan.com")
 h3 = FakeHyper([])
