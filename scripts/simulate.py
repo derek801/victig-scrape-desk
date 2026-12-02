@@ -1152,4 +1152,20 @@ store.x("UPDATE counties SET geo_id='555' WHERE fips='09001'")
 store.kv_set("mig_ct_ak_ids", None)
 seed.fix_unsearchable()
 check(store.q1("SELECT geo_id FROM counties WHERE fips='09001'")["geo_id"] == "555", "running the fix again keeps an id that works")
+# DoorDash sync runs on its own thread so a 10+ minute Bison scan never stalls scrape launches; one at a time
+import time as _t  # noqa: E402
+from app.jobs import doordash as dd  # noqa: E402
+config.BISON_KEY_VICTIG = "x"
+store.save_settings({"doordash_sync": True})
+store.kv_set("doordash_last", None)
+calls = []
+dd._run = lambda: (calls.append(1), _t.sleep(1.5))
+t0 = _t.time()
+dd.maybe_run()
+check(_t.time() - t0 < 0.5, "DoorDash sync does not block the scheduler loop")
+_t.sleep(0.2)
+dd.maybe_run()
+_t.sleep(1.6)
+check(len(calls) == 1, "a second sync does not start while one is running")
+store.save_settings({"doordash_sync": False})
 print("all checks passed")

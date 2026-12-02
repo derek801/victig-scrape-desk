@@ -5,6 +5,7 @@ import datetime as dt
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from .. import alerts, config, store
@@ -12,17 +13,31 @@ from .. import alerts, config, store
 SCRIPT = Path(__file__).with_name("doordash_sync.py")
 
 
+_running = threading.Lock()
+
+
 def maybe_run():
+    """Called from the scheduler loop. The sync pages through thousands of Bison leads (10+ minutes), so it runs on
+    its own thread: the loop keeps launching and polling scrapes meanwhile. One sync at a time."""
     s = store.settings()
-    if not s["doordash_sync"] or not config.BISON_KEY_VICTIG:
+    if not s["doordash_sync"] or not config.BISON_KEY_VICTIG or _running.locked():
         return
     last = store.kv_get("doordash_last")
     if last and store.now() - dt.datetime.fromisoformat(last["at"]) < dt.timedelta(minutes=s["doordash_sync_every_min"]):
         return
-    run()
+    threading.Thread(target=run, daemon=True).start()
 
 
 def run():
+    if not _running.acquire(blocking=False):
+        return
+    try:
+        _run()
+    finally:
+        _running.release()
+
+
+def _run():
     env = dict(os.environ, PYTHONUTF8="1")
     try:
         p = subprocess.run([sys.executable, str(SCRIPT), "--apply"], capture_output=True, text=True, timeout=3000, env=env)
