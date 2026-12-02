@@ -59,5 +59,5 @@ def _run():
 
 
 def _summary(out):
-    keep = [l for l in out.splitlines() if l.startswith(("PRUNE", "ATTACH", "PRUNED", "ATTACHED", "GUARD", "campaign 10"))]
+    keep = [l for l in out.splitlines() if l.startswith(("PRUNE", "ATTACH", "PRUNED", "ATTACHED", "FILL", "GUARD", "campaign 10"))]
     return " | ".join(keep)[:400]

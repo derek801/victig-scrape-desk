@@ -15,6 +15,10 @@ Each run:
           older than STALE_DAYS (verification too old to trust).
   ATTACH  DoorDash-cohort leads created within FRESH_DAYS that are not Mimecast
           and not already in the campaign.
+  FILL    G2 / research-intent leads (campaigns 14, 15) created within FRESH_DAYS whose
+          'personalized line' or 'area' is blank get a neutral fallback, because the copy
+          reads "{PERSONALIZED LINE}, are you..." and "turn around times in {AREA}".
+          Clay leaves both blank when it finds no hiring location (~2/3 of leads since Oct).
 
 Cohort is identified by the custom variable 'normalized job title', which only the
 DoorDash scrape tables set (SHRM uses linkedin_url/employee_count, G2 uses
@@ -34,6 +38,8 @@ STALE_DAYS= 60      # prune never-contacted leads older than this
 GUARD_MIN_SENT = 1000   # don't judge bounce rate on a tiny sample
 GUARD_MAX_RATE = 0.04   # pause campaign above 4% bounces today
 APPLY     = '--apply' in sys.argv
+FILL_CAMPAIGNS = (14, 15)
+FILL_VALUES = {'personalized line': 'Quick question', 'area': 'your area'}
 
 def _req(path, method='GET', payload=None, timeout=90):
     data = json.dumps(payload).encode() if payload is not None else None
@@ -133,8 +139,28 @@ add = walk('/api/leads?pagination_type=cursor&per_page=15'
            '&filters[excluded_tag_ids][]=%d' % (fresh, MIMECAST), want)
 print("ATTACH candidates=%d" % len(add), flush=True)
 
+# ---- FILL blank merge fields ------------------------------------------------
+def blanks(l):
+    vals = {c.get('name'): str(c.get('value') or '').strip() for c in (l.get('custom_variables') or [])}
+    miss = [{'name': k, 'value': v} for k, v in FILL_VALUES.items() if not vals.get(k)]
+    return (l['id'], miss) if miss else None
+fill = []
+for camp in FILL_CAMPAIGNS:
+    got = walk('/api/campaigns/%d/leads?pagination_type=cursor&per_page=15'
+               '&filters[created_at][criteria]=>=&filters[created_at][value]=%s' % (camp, fresh), blanks)
+    print("FILL   campaign %d blank=%d" % (camp, len(got)), flush=True)
+    fill += got
+fill = list({i: m for i, m in fill}.items())
+
 if not APPLY:
     print("(dry run - pass --apply to make changes)"); sys.exit(0)
+
+if fill:
+    ok = bad = 0
+    for lid, miss in fill:
+        try: _req('/api/leads/%d' % lid, method='PATCH', payload={'custom_variables': miss}); ok += 1
+        except Exception: bad += 1
+    print("FILLED ok=%d failed=%d" % (ok, bad), flush=True)
 
 # ---- BOUNCE GUARD --------------------------------------------------------
 # Volume was raised 1k -> 10k/day on 2026-09-22 across the June-2026 domains,
