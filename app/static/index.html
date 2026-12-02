@@ -101,7 +101,7 @@ dialog .hd{display:flex;align-items:center;padding:14px 18px;border-bottom:1px s
 dialog .hd b{flex:1}
 dialog .bd{padding:6px 18px 16px;max-height:70vh;overflow:auto}
 a{color:var(--blue)}
-.st-done{color:var(--green)}.st-pending{color:var(--mute)}.st-running{color:var(--blue);font-weight:600}.st-failed,.st-capped{color:var(--amber)}.st-split,.st-skipped{color:#9a9a9a}
+.st-done{color:var(--green)}.st-pending{color:var(--mute)}.st-running{color:var(--blue);font-weight:600}.st-failed,.st-capped{color:var(--amber)}.st-split,.st-skipped,.st-merged{color:#9a9a9a}
 
 /* ---- layout ---- */
 header{position:sticky;top:0;z-index:30}
@@ -314,8 +314,9 @@ function stale(on){let el=$("staleBar");if(!el){el=document.createElement("div")
   el.hidden=!on;if(on)el.textContent=lastOk?`Can't refresh. What you see is from ${lastOk.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}; trying again.`:"Can't load the desk; trying again."}
 addEventListener("hashchange",()=>showTab(location.hash==="#inbox"?"inbox":"desk"));
 document.addEventListener("input",e=>{if(e.target.closest&&e.target.closest(".settings"))settingsDirty=true});
-// A split slice was only broken into smaller ones (its children are counted), and a skipped one was never scraped.
-function progress(sl){const done=(sl.done||0)+(sl.capped||0);return {done,all:Object.entries(sl).reduce((a,[k,n])=>a+(k==="split"||k==="skipped"?0:n),0)}}
+// A split slice was only broken into smaller ones (its children are counted), a merged one was folded into another
+// slice (that one is counted), and a skipped one was never scraped.
+function progress(sl){const done=(sl.done||0)+(sl.capped||0);return {done,all:Object.entries(sl).reduce((a,[k,n])=>a+(k==="split"||k==="skipped"||k==="merged"?0:n),0)}}
 function render(){
   const s=S.settings, br=S.breaker;
   const mode=br?["broken","Stopped: breaker tripped"]:s.paused?["paused","Paused"]:s.dry_run?["dry","Dry run: nothing launches"]:["live","Live"];
