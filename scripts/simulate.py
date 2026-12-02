@@ -216,6 +216,32 @@ if len(fips0) > 1 or len(json.loads(sl["bands"])) > 1:
     check(ready["parent_id"] is not None and (ready["est"] <= SN or (len(json.loads(ready["counties"])) == 1
           and len(json.loads(ready["bands"])) == 1)), "what launches next is a descendant, under the cap")
 
+# 10b. one run a day: a small slice takes in later queued slices (same county other bands, or same bands other
+# counties) up to ~85% of target, and leaves alone ones that would push it over
+cyc = store.q1("SELECT cycle FROM regions WHERE id=?", (rid,))["cycle"]
+store.x("DELETE FROM slices WHERE region_id=? AND cycle=? AND status='pending'", (rid, cyc))
+small = [r["fips"] for r in store.q("SELECT fips FROM counties WHERE region_id=? AND geo_id NOT IN ('','ERR','NONE') "
+                                     "ORDER BY population LIMIT 3", (rid,))]
+bigc = store.q1("SELECT fips FROM counties WHERE region_id=? AND geo_id NOT IN ('','ERR','NONE') ORDER BY population DESC "
+                "LIMIT 1", (rid,))["fips"]
+store.x("DELETE FROM county_ratio WHERE fips IN (%s)" % ",".join("?" * 4), small + [bigc])
+mkq = [([small[0]], ["E"]), ([bigc], ["D", "E", "F", "G", "H", "I"]), ([small[0]], ["F"]), ([small[1]], ["E"]),
+       ([small[2]], ["D"])]
+store.xmany("INSERT INTO slices(region_id,cycle,seq,counties,bands,est,status) VALUES(?,?,?,?,?,?,'pending')",
+            [(rid, cyc, 1000 + i, json.dumps(c), json.dumps(b), 1, ) for i, (c, b) in enumerate(mkq)])
+first = slicer.next_slice(rid)
+ready = slicer.next_ready(rid)
+check(ready["id"] == first["id"] and json.loads(ready["bands"]) == ["E", "F"] and json.loads(ready["counties"]) == [small[0]],
+      f"small slice took in the same county's other band ({ready['counties']} {ready['bands']})")
+st = {json.dumps([json.loads(r["counties"]), json.loads(r["bands"])]): r["status"]
+      for r in store.q("SELECT counties,bands,status FROM slices WHERE region_id=? AND cycle=? AND seq>=1000", (rid, cyc))}
+check(st[json.dumps([[small[0]], ["F"]])] == "merged", "the folded slice is closed as merged")
+check(st[json.dumps([[small[2]], ["D"]])] == "pending", "a slice with different bands is left in line")
+check(st[json.dumps([[bigc], ["D", "E", "F", "G", "H", "I"]])] == "pending",
+      "a slice too big to fit is left in line")
+check(ready["est"] <= store.settings()["target_results"] * slicer.FILL_TO, f"merged estimate stays under the fill goal ({ready['est']})")
+store.x("DELETE FROM slices WHERE region_id=? AND cycle=? AND seq>=1000", (rid, cyc))
+
 # 11. PhantomBuster refuses an already-processed search: slice done, account stays healthy
 runner.reset_breaker()
 store.save_settings({"dry_run": False})

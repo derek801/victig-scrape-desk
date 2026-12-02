@@ -301,7 +301,7 @@ def _next_ready(region_id):
             sl["est"] = e
         halves = _halves(sl) if e > SN_CAP else None
         if not halves:
-            return sl
+            return _fill(sl)
         store.x("UPDATE slices SET status='split',finished_at=?,note=? WHERE id=?",
                 (store.iso(), f"estimated {e:,} before launch; split to stay under {SN_CAP:,}", sl["id"]))
         cmap = {c["fips"]: c for c in counties_for(sl)}
@@ -312,6 +312,54 @@ def _next_ready(region_id):
                               for h in halves])
         store.log(f"slice {sl['id']} now estimates {e:,}: split before launch")
     return next_slice(region_id)
+
+
+# Fill a small slice up to this share of target_results before launch. Estimates miss by ~28%, so the merged
+# search keeps room under Sales Nav's 2,500 cap.
+FILL_TO = 0.85
+
+
+def _fill(sl):
+    """Each account runs once a day (Max, 2026-11-24), so a small slice wastes that account's whole day: Bexar
+    County went D 1,102 / E 751 / F 523 on separate days. Before launch, fold later queued slices into this one while
+    the estimate still fits: the same counties with other headcount bands, or the same bands in other counties (same
+    title group either way). Folded slices close as 'merged'; this slice's counties and bands grow."""
+    s = store.settings()
+    goal = int(s["target_results"] * FILL_TO)
+    if sl["est"] >= goal:
+        return sl
+    fips, bands = json.loads(sl["counties"]), json.loads(sl["bands"])
+    titles = json.loads(sl["titles"]) if sl.get("titles") else None
+    factor = store.q1("SELECT factor FROM regions WHERE id=?", (sl["region_id"],))["factor"] or 1.0
+    rat = ratios()
+    est, absorbed = sl["est"], []
+    for o in store.q("SELECT * FROM slices WHERE region_id=? AND cycle=? AND status='pending' AND id<>? ORDER BY seq",
+                     (sl["region_id"], sl["cycle"], sl["id"])):
+        ot = json.loads(o["titles"]) if o.get("titles") else None
+        if ot != titles:
+            continue
+        of, ob = json.loads(o["counties"]), json.loads(o["bands"])
+        if sorted(of) == sorted(fips) and not set(ob) & set(bands):
+            nf, nb = fips, sorted(set(bands) | set(ob), key=BAND_ORDER.index)
+        elif sorted(ob) == sorted(bands) and not set(of) & set(fips) and len(fips) + len(of) <= s["max_counties_per_slice"]:
+            nf, nb = fips + of, bands
+        else:
+            continue
+        cs = counties_for({"counties": json.dumps(nf)})
+        e = _est(cs, nb, titles, factor, rat)
+        if e > goal:
+            continue
+        fips, bands, est = nf, nb, e
+        absorbed.append(o["id"])
+        if est >= goal * 0.9:
+            break
+    if not absorbed:
+        return sl
+    store.x("UPDATE slices SET counties=?, bands=?, est=? WHERE id=?", (json.dumps(fips), json.dumps(bands), est, sl["id"]))
+    store.x("UPDATE slices SET status='merged', finished_at=?, note=? WHERE id IN (%s)" % ",".join("?" * len(absorbed)),
+            [store.iso(), f"folded into slice {sl['id']} so one run fills the day"] + absorbed)
+    store.log(f"slice {sl['id']}: folded in {len(absorbed)} more queued slice(s), est now {est:,}")
+    return store.q1("SELECT * FROM slices WHERE id=?", (sl["id"],))
 
 
 def _learn(region_id, cs, bands, total):
