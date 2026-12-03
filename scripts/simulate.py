@@ -1168,4 +1168,17 @@ dd.maybe_run()
 _t.sleep(1.6)
 check(len(calls) == 1, "a second sync does not start while one is running")
 store.save_settings({"doordash_sync": False})
+
+# the named checks the Make daily check prints
+alerts.raise_alert("acct:max", "Max's phantom is stuck: x", grace_min=0)
+alerts.raise_alert("clay:1:80", "Clay table full soon", grace_min=0)
+alerts.raise_alert("inbox:sync", "Inbox Health can't read EmailBison", grace_min=0)
+alerts.raise_alert("inbox:rotation:error", "Domain rotation hit an error: x", grace_min=0)
+ck = {c["name"]: c for c in desk._checks(1)}
+check(not ck["Scrape Desk running"]["problems"] or config.RUN_SCHEDULER, "scraping check starts clean")
+check(len(ck) == 4 and not ck["LinkedIn scraping accounts connected"]["ok"] and not ck["Clay tables under 80% full"]["ok"]
+      and not ck["Domain rotation working"]["ok"], "each problem lands under its own check")
+check(all("EmailBison" not in x for c in ck.values() for x in c["problems"]), "the inbox sync alert is not in the daily check")
+for k in ("acct:max", "clay:1:80", "inbox:sync", "inbox:rotation:error"):
+    alerts.clear(k, quiet=True)
 print("all checks passed")
