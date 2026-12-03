@@ -1126,4 +1126,17 @@ store.x("UPDATE counties SET geo_id='555' WHERE fips='09001'")
 store.kv_set("mig_ct_ak_ids", None)
 seed.fix_unsearchable()
 check(store.q1("SELECT geo_id FROM counties WHERE fips='09001'")["geo_id"] == "555", "running the fix again keeps an id that works")
+
+# the named checks the Make daily check prints
+alerts.raise_alert("acct:max", "Max's phantom is stuck: x", grace_min=0)
+alerts.raise_alert("clay:1:80", "Clay table full soon", grace_min=0)
+alerts.raise_alert("inbox:sync", "Inbox Health can't read EmailBison", grace_min=0)
+alerts.raise_alert("inbox:rotation:error", "Domain rotation hit an error: x", grace_min=0)
+ck = {c["name"]: c for c in desk._checks(1)}
+check(not ck["Scrape Desk running"]["problems"] or config.RUN_SCHEDULER, "scraping check starts clean")
+check(len(ck) == 4 and not ck["LinkedIn scraping accounts connected"]["ok"] and not ck["Clay tables under 80% full"]["ok"]
+      and not ck["Domain rotation working"]["ok"], "each problem lands under its own check")
+check(all("EmailBison" not in x for c in ck.values() for x in c["problems"]), "the inbox sync alert is not in the daily check")
+for k in ("acct:max", "clay:1:80", "inbox:sync", "inbox:rotation:error"):
+    alerts.clear(k, quiet=True)
 print("all checks passed")
