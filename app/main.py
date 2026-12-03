@@ -152,6 +152,30 @@ def _age_min(iso_ts):
         return None
 
 
+def _checks(heartbeat_age):
+    """The named checks the Make daily check prints, one line each: ok -> a tick, else the problems in plain words.
+    Inbox sync age is not one of them (the owner doesn't want it in the daily post)."""
+    out = {n: [] for n in CHECK_NAMES}
+    for k, a in alerts.due_alerts().items():
+        if k.startswith("acct:") or k.startswith("stall:") or k == "breaker":
+            out[CHECK_NAMES[1]].append(a["text"])
+        elif k.startswith("clay:"):
+            out[CHECK_NAMES[2]].append(a["text"])
+        elif k.startswith("inbox:rotation:"):
+            out[CHECK_NAMES[3]].append(a["text"])
+        elif k.startswith("inbox:"):
+            continue
+        else:
+            out[CHECK_NAMES[0]].append(a["text"])
+    if config.RUN_SCHEDULER and (heartbeat_age is None or heartbeat_age > HEARTBEAT_MAX_MIN):
+        out[CHECK_NAMES[0]].append("The Scrape Desk scheduler has not run in over %d minutes." % HEARTBEAT_MAX_MIN)
+    return [{"name": n, "ok": not out[n], "problems": out[n]} for n in CHECK_NAMES]
+
+
+CHECK_NAMES = ["Scrape Desk running", "LinkedIn scraping accounts connected", "Clay tables under 80% full",
+               "Domain rotation working"]
+
+
 @app.get("/api/check")
 def api_check(request: Request):
     """Read-only status for the RevOps Daily Connection Check (Make). Header X-Check-Token must match
@@ -168,7 +192,8 @@ def api_check(request: Request):
     sage = _age_min(sync.get("at") or "")
     if config.BISON_KEY_VICTIG and config.RUN_SCHEDULER and (sage is None or sage > INBOX_SYNC_MAX_H * 60):
         problems.append("Inbox Health has not synced with EmailBison in over %d hours." % INBOX_SYNC_MAX_H)
-    return {"ok": not problems, "problems": problems, "summary": rotation.summary(), "checked_at": store.iso(),
+    return {"ok": not problems, "problems": problems, "checks": _checks(age), "summary": rotation.summary(),
+            "checked_at": store.iso(),
             "heartbeat_min_ago": None if age is None else round(age), "inbox_sync_at": sync.get("at")}
 
 
