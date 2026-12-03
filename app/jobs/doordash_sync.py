@@ -15,6 +15,9 @@ Each run:
           older than STALE_DAYS (verification too old to trust).
   ATTACH  DoorDash-cohort leads created within FRESH_DAYS that are not Mimecast
           and not already in the campaign.
+  PRUNE2  never-contacted Mimecast-tagged leads out of the G2 / research-intent campaigns
+          (14, 15). Mimecast rejects our mail as spam: on campaign 14, 58% of Mimecast leads
+          bounced (243 of 417) vs 4.0% of all others, so they were half of its bounces.
   FILL    G2 / research-intent leads (campaigns 14, 15) created within FRESH_DAYS whose
           'personalized line' or 'area' is blank get a neutral fallback, because the copy
           reads "{PERSONALIZED LINE}, are you..." and "turn around times in {AREA}".
@@ -39,6 +42,7 @@ GUARD_MIN_SENT = 1000   # don't judge bounce rate on a tiny sample
 GUARD_MAX_RATE = 0.04   # pause campaign above 4% bounces today
 APPLY     = '--apply' in sys.argv
 FILL_CAMPAIGNS = (14, 15)
+MIMECAST_PRUNE_CAMPAIGNS = (14, 15)
 FILL_VALUES = {'personalized line': 'Quick question', 'area': 'your area'}
 
 def _req(path, method='GET', payload=None, timeout=90):
@@ -118,6 +122,12 @@ old  = walk('/api/campaigns/%d/leads?pagination_type=cursor&per_page=15&%s'
 prune = sorted(set(mime) | set(old))
 print("PRUNE  mimecast=%d stale=%d union=%d" % (len(mime), len(old), len(prune)), flush=True)
 
+prune2 = {}
+for camp in MIMECAST_PRUNE_CAMPAIGNS:
+    prune2[camp] = walk('/api/campaigns/%d/leads?pagination_type=cursor&per_page=15&%s&filters[tag_ids][]=%d'
+                        % (camp, nc, MIMECAST), lambda l: l['id'])
+    print("PRUNE  campaign %d mimecast=%d" % (camp, len(prune2[camp])), flush=True)
+
 # ---- ATTACH ------------------------------------------------------------
 def is_canadian(l):
     # We never send to Canada, any client. .ca inbox or .ca company site both count.
@@ -182,6 +192,10 @@ except Exception as e: print("  guard check failed:", str(e)[:90], flush=True)
 if prune:
     ok,f = chunked('/api/campaigns/%d/leads'%CAMPAIGN, prune, 'DELETE', 'prune')
     print("PRUNED ok=%d skipped=%d"%(ok,f), flush=True)
+for camp, ids in prune2.items():
+    if ids:
+        ok,f = chunked('/api/campaigns/%d/leads'%camp, ids, 'DELETE', 'prune')
+        print("PRUNED campaign %d ok=%d skipped=%d"%(camp,ok,f), flush=True)
 if add:
     ok,f = chunked('/api/campaigns/%d/leads/attach-leads'%CAMPAIGN, add, 'POST', 'attach')
     print("ATTACHED ok=%d skipped_ineligible=%d"%(ok,f), flush=True)
