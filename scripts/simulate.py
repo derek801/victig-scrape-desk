@@ -1181,4 +1181,19 @@ check(len(ck) == 4 and not ck["LinkedIn scraping accounts connected"]["ok"] and 
 check(all("EmailBison" not in x for c in ck.values() for x in c["problems"]), "the inbox sync alert is not in the daily check")
 for k in ("acct:max", "clay:1:80", "inbox:sync", "inbox:rotation:error"):
     alerts.clear(k, quiet=True)
+
+# a new results file each month, checked against what the run log says it saved
+fresh()
+sent = {}
+pb.launch = lambda agent_id, argument: sent.update(argument) or fake_launch(agent_id, argument)
+runner.launch_one(acct())
+pb.launch = fake_launch
+name = f"max-{runner.local_now():%Y-%m}"
+run = store.q1("SELECT * FROM runs ORDER BY id DESC LIMIT 1")
+check(sent.get("csvName") == name, "each launch writes to this month's results file")
+runner._check_results_name(acct(), run, "https://x/result.csv")
+check("resultsfile:max" in alerts.open_alerts(), "an ignored file name raises an alert")
+runner._check_results_name(acct(), run, f"https://x/{name}.csv")
+check(not "resultsfile:max" in alerts.open_alerts(), "the alert clears once the name is used")
+check(pb.parse_output("[done_] CSV saved at https://x/a.csv\n")["csv"] == "https://x/a.csv", "the saved file is read from the log")
 print("all checks passed")

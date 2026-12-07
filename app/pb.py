@@ -101,6 +101,7 @@ def parse_output(text):
     errs = sorted({e.strip() for e in re.findall(r"\[error\][^\n]{0,200}", text)})
     real = [e for e in errs if not any(p in e for p in IGNORE_PATTERNS)]
     login = [e for e in real if any(p in e for p in LOGIN_PATTERNS)]
+    csv = re.search(r"CSV saved at (\S+)", text)
     url = re.search(r"https://www\.linkedin\.com/sales/search/people\S+", text)
     return {
         "got": int(got[-1]) if got else 0,
@@ -111,4 +112,5 @@ def parse_output(text):
         "already_processed": "This search has already been processed" in text and not got,
         "saved": "Data successfully saved" in text or "CSV saved at" in text,
         "url": url.group(0) if url else None,
+        "csv": csv.group(1) if csv else None,
     }
