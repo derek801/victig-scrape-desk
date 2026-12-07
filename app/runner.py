@@ -147,6 +147,7 @@ def set_ok(acct):
     store.x("UPDATE accounts SET status='ok', status_note=NULL, status_since=NULL, fail_streak=0 WHERE key=?",
             (acct["key"],))
     alerts.clear(f"acct:{acct['key']}")
+    alerts.clear(f"memory:{acct['key']}", quiet=True)
     alerts.clear(f"stall:{acct['key']}", quiet=True)
 
 
@@ -252,6 +253,9 @@ def finish(run, c):
                 ("failed" if attempts >= MAX_SLICE_ATTEMPTS else "pending", attempts,
                  ("; ".join(p["errors"]) or str(c.get("endType") or ""))[:300], sl["id"]))
         streak = (acct["fail_streak"] or 0) + 1
+        if p["out_of_memory"]:
+            alerts.raise_alert(f"memory:{acct['key']}", f"{acct['name']}'s phantom ran out of memory before saving, so that "
+                               "run's profiles were lost. Check its results file in PhantomBuster.", grace_min=0, remind_h=24)
         store.x("UPDATE accounts SET fail_streak=? WHERE key=?", (streak, acct["key"]))
         if p["login_problem"]:
             set_attention(acct, "LinkedIn login expired or disconnected. "
@@ -259,7 +263,8 @@ def finish(run, c):
         elif streak >= 2:
             set_attention(acct, f"{streak} failed runs in a row ({(p['errors'] or [c.get('endType')])[0]})")
         else:
-            store.log(f"{acct['name']}: run failed ({c.get('endType')}), slice {sl['id']} goes back in line", "warn")
+            why = pb.MEMORY_ERROR if p["out_of_memory"] else c.get("endType")
+            store.log(f"{acct['name']}: run failed ({why}), slice {sl['id']} goes back in line", "warn")
     _schedule_next(acct["key"], (10, 30))
 
 

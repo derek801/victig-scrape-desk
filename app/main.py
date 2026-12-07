@@ -15,7 +15,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store
+from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -220,6 +220,18 @@ def _day(iso_ts):
     return dt.datetime.fromisoformat(iso_ts).astimezone(ZoneInfo(config.TZ)).date().isoformat()
 
 
+def _last_search(key):
+    """What this account's latest finished or failed run searched, so it can't be mistaken for what is next."""
+    r = store.q1("SELECT url, launched_at, status, got, errors FROM runs WHERE account_key=? AND url IS NOT NULL "
+                 "AND status IN ('finished','failed') ORDER BY launched_at DESC LIMIT 1", (key,))
+    if not r:
+        return None
+    p = searchurl.parse(r["url"])
+    return {"at": r["launched_at"], "failed": r["status"] == "failed", "got": r["got"], "bands": p["bands"],
+            "counties": [t.replace(", United States", "") for _, t in p["regions"]],
+            "error": (json.loads(r["errors"] or "[]") or [""])[0]}
+
+
 @app.get("/api/state")
 def state(request: Request):
     need_user(request)
@@ -253,6 +265,7 @@ def state(request: Request):
         last = store.q1("SELECT launched_at FROM runs WHERE account_key=? AND got>0 ORDER BY launched_at DESC LIMIT 1",
                         (a["key"],))
         a["last_scrape"] = last["launched_at"] if last else None
+        a["last_search"] = _last_search(a["key"])
     since = (store.now() - dt.timedelta(days=35)).isoformat(timespec="seconds")
     daily = {}
     for r in store.q("SELECT account_key, launched_at, got FROM runs WHERE launched_at>=? AND got>0", (since,)):
