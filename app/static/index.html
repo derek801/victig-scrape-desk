@@ -351,6 +351,9 @@ function renderAccounts(){
     const run=a.running?`<div class="small" style="color:var(--blue)">Running since ${tLocal(a.running.launched_at)}</div>`:"";
     const nx=a.next?`<div>${esc(a.next.counties.slice(0,3).join("; "))}${a.next.counties.length>3?` <span class="muted">+${a.next.counties.length-3} more</span>`:""}</div>
       <div class="small muted">${a.next.bands.map(b=>BANDS[b]).join(", ")} · est ${fmt(a.next.est)}${a.next.will_split?" (will be split at launch)":""} · <a href="${esc(a.next.url)}" target="_blank" rel="noopener">open search</a></div>`:`<span class="muted">${a.region_id?"region finished, waiting to restart":"no region"}</span>`;
+    const l=a.last_search;
+    const ls=l?`<div>${l.counties.length?esc(l.counties.slice(0,3).join("; ")):"Search with no county"}${l.counties.length>3?` <span class="muted">+${l.counties.length-3} more</span>`:""}</div>
+      <div class="small muted">${l.bands.map(b=>BANDS[b]).join(", ")}${l.bands.length?" · ":""}${new Date(l.at).toLocaleDateString([],{weekday:"short",month:"short",day:"numeric"})} · ${l.failed?'<span class="att">failed</span>':fmt(l.got)+" profiles"}</div>${l.failed&&l.error?`<div class="small att">${esc(l.error.slice(0,120))}</div>`:""}`:`<span class="muted">nothing yet</span>`;
     const regSel=`<select onchange="act('/api/accounts/${a.key}',{region_id:+this.value||null})"><option value="">–</option>${S.regions.map(r=>`<option value="${r.id}" ${r.id===a.region_id?"selected":""}>${esc(r.name)}</option>`).join("")}</select>`;
     const acts=[`<button onclick="act('/api/accounts/${a.key}',{enabled:${!a.enabled}})">${a.enabled?"Turn off":"Turn on"}</button>`];
     if(a.enabled&&a.status!=="ok")acts.push(`<button onclick="act('/api/accounts/${a.key}',{clear_attention:true})">Mark fixed</button>`);
@@ -358,8 +361,8 @@ function renderAccounts(){
     return `<tr><td><span class="dot" style="background:${ACOL[a.key]||"#999"}"></span><b>${esc(a.name)}</b><div class="small muted">last scrape ${ago(a.last_scrape)}</div></td>
       <td>${regSel}</td><td>${st}${hold}${run}</td>
       <td>${fmt(a.today_got)} <span class="muted small">/ ${fmt(a.daily_budget)}</span><div class="bar"><i style="width:${pct}%"></i></div><div class="small muted">${a.today_runs} run${a.today_runs===1?"":"s"} today</div></td>
-      <td style="max-width:380px">${nx}</td><td style="white-space:nowrap">${acts.join(" ")}</td></tr>`}).join("");
-  $("accts").innerHTML=`<tr><th>Account</th><th>Region</th><th>Status</th><th>Today</th><th>Next slice</th><th></th></tr>${rows}`;
+      <td style="max-width:300px">${ls}</td><td style="max-width:300px">${nx}</td><td style="white-space:nowrap">${acts.join(" ")}</td></tr>`}).join("");
+  $("accts").innerHTML=`<tr><th>Account</th><th>Region</th><th>Status</th><th>Today</th><th>Last searched</th><th>Next slice</th><th></th></tr>${rows}`;
 }
 function renderClay(){
   const rows=S.clay.map(t=>{

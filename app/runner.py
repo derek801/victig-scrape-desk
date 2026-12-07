@@ -98,7 +98,7 @@ def sync_account(a, backfill=False):
                 "total,got,errors,source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (a["key"], cid, p["url"], store.iso(launched), store.iso(), "finished" if c.get("exitCode") == 0 else "failed",
                  c.get("exitCode"), p["total"], p["got"], json.dumps(p["errors"]), "history" if backfill else "hand"))
-        if p["url"] and p["got"]:
+        if p["url"] and p["got"] and p["saved"]:   # a run killed before saving didn't cover its counties
             if by_geo is None:
                 by_geo = {r["geo_id"]: r["fips"] for r in
                           store.q("SELECT geo_id, fips FROM counties WHERE geo_id NOT IN ('', 'NONE')")}
@@ -147,6 +147,7 @@ def set_ok(acct):
     store.x("UPDATE accounts SET status='ok', status_note=NULL, status_since=NULL, fail_streak=0 WHERE key=?",
             (acct["key"],))
     alerts.clear(f"acct:{acct['key']}")
+    alerts.clear(f"memory:{acct['key']}", quiet=True)
     alerts.clear(f"stall:{acct['key']}", quiet=True)
 
 
@@ -234,6 +235,7 @@ def finish(run, c):
     store.x("UPDATE runs SET status=?, finished_at=?, exit_code=?, total=?, got=?, errors=? WHERE id=?",
             ("finished" if ok else "failed", store.iso(), exit_code, p["total"], p["got"], json.dumps(p["errors"]),
              run["id"]))
+    _check_results_name(acct, run, p["csv"])
     if p["storage_full"]:
         store.kv_set("pb_storage_full", store.iso())
     if exit_code == 0 and p["already_processed"] and not p["login_problem"]:
@@ -251,6 +253,9 @@ def finish(run, c):
                 ("failed" if attempts >= MAX_SLICE_ATTEMPTS else "pending", attempts,
                  ("; ".join(p["errors"]) or str(c.get("endType") or ""))[:300], sl["id"]))
         streak = (acct["fail_streak"] or 0) + 1
+        if p["out_of_memory"]:
+            alerts.raise_alert(f"memory:{acct['key']}", f"{acct['name']}'s phantom ran out of memory before saving, so that "
+                               "run's profiles were lost. Check its results file in PhantomBuster.", grace_min=0, remind_h=24)
         store.x("UPDATE accounts SET fail_streak=? WHERE key=?", (streak, acct["key"]))
         if p["login_problem"]:
             set_attention(acct, "LinkedIn login expired or disconnected. "
@@ -258,7 +263,8 @@ def finish(run, c):
         elif streak >= 2:
             set_attention(acct, f"{streak} failed runs in a row ({(p['errors'] or [c.get('endType')])[0]})")
         else:
-            store.log(f"{acct['name']}: run failed ({c.get('endType')}), slice {sl['id']} goes back in line", "warn")
+            why = pb.MEMORY_ERROR if p["out_of_memory"] else c.get("endType")
+            store.log(f"{acct['name']}: run failed ({why}), slice {sl['id']} goes back in line", "warn")
     _schedule_next(acct["key"], (10, 30))
 
 
@@ -312,6 +318,26 @@ def due(acct):
 _launch_locks = {}
 
 
+def results_name(acct):
+    """A new PhantomBuster results file every month. One file that grows forever gets the phantom killed for memory
+    while saving, and that run's profiles are lost (Blake, 2026-12-07)."""
+    return f"{acct['key']}-{local_now():%Y-%m}"
+
+
+def _check_results_name(acct, run, saved_as):
+    """The run log names the file it saved. If it isn't the one asked for, the file is still growing: say so."""
+    want = store.kv_get(f"csv:{acct['key']}")
+    if not (saved_as or "").endswith(".csv") or not want or want["cid"] != str(run["container_id"]):
+        return
+    key = f"resultsfile:{acct['key']}"
+    if want["name"] in saved_as:
+        alerts.clear(key, quiet=True)
+    else:
+        store.log(f"{acct['name']}: PhantomBuster did not use the results file {want['name']}", "warn")
+        alerts.raise_alert(key, f"{acct['name']}'s phantom ignored this month's results file name, so its file keeps "
+                                "growing and can run out of memory.", grace_min=0, remind_h=24)
+
+
 def launch_one(acct):
     """Launch this account's next slice. Returns None when a run started, else why it didn't (in plain words).
     One launch per account at a time, so a double click or a click during a scheduler tick can't start two."""
@@ -342,14 +368,16 @@ def _launch(acct):
                 return "PhantomBuster already has a run going for this account."
             store.log(f"{acct['name']}: ignoring a PhantomBuster run that has said 'running' for {round(age_h)} hours", "warn")
         arg = pb.agent_argument(acct["agent_id"])
+        name = results_name(acct)
         arg.update({"inputType": "salesNavigatorSearchUrl", "salesNavigatorSearchUrl": url,
-                    "numberOfProfiles": 2500, "numberOfResultsPerSearch": 2500})
+                    "numberOfProfiles": 2500, "numberOfResultsPerSearch": 2500, "csvName": name})
         cid = pb.launch(acct["agent_id"], arg)
     except pb.PBError as e:
         _api_failure(e)
         _schedule_next(acct["key"], (15, 30))
         return f"PhantomBuster did not confirm the launch: {str(e)[:200]}"
     store.kv_set("pb_api_fail", None)
+    store.kv_set(f"csv:{acct['key']}", {"cid": cid, "name": name})
     alerts.clear("pb_api")
     store.x("UPDATE slices SET status='running', started_at=COALESCE(started_at, ?) WHERE id=?", (store.iso(), sl["id"]))
     store.x("INSERT INTO runs(account_key,slice_id,container_id,url,launched_at,status) VALUES(?,?,?,?,?,'launched')",

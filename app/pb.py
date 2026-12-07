@@ -92,6 +92,7 @@ LOGIN_PATTERNS = [
     "Disconnected. using", "Session cookie not valid", "can't connect profile", "2FA security detected",
     "Search couldn't be loaded",
 ]
+MEMORY_ERROR = "PhantomBuster ran out of memory before saving, so nothing was kept"
 IGNORE_PATTERNS = ["reached the limit of 100,000 leads"]  # PB lead storage full; CSV still saves
 
 
@@ -101,14 +102,21 @@ def parse_output(text):
     errs = sorted({e.strip() for e in re.findall(r"\[error\][^\n]{0,200}", text)})
     real = [e for e in errs if not any(p in e for p in IGNORE_PATTERNS)]
     login = [e for e in real if any(p in e for p in LOGIN_PATTERNS)]
+    csv = re.search(r"CSV saved at (\S+)", text)
     url = re.search(r"https://www\.linkedin\.com/sales/search/people\S+", text)
+    saved = "Data successfully saved" in text or "CSV saved at" in text
+    out_of_memory = "SIGKILL" in text and not saved
+    if out_of_memory:
+        real.insert(0, MEMORY_ERROR)
     return {
+        "out_of_memory": out_of_memory,
         "got": int(got[-1]) if got else 0,
         "total": int(total.group(1)) if total else None,
         "errors": real,
         "login_problem": bool(login),
         "storage_full": any(p in e for e in errs for p in IGNORE_PATTERNS),
         "already_processed": "This search has already been processed" in text and not got,
-        "saved": "Data successfully saved" in text or "CSV saved at" in text,
+        "saved": saved,
         "url": url.group(0) if url else None,
+        "csv": csv.group(1) if csv else None,
     }
