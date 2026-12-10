@@ -1,17 +1,17 @@
-"""Self-healing domains, command line. Phase 1 (read-only): `python heal.py snapshot` and `python heal.py rank`.
+"""Self-healing domains, command line. Read-only so far: `snapshot`, `rank`, `warmup --backfill` and `export`.
 Needs BISON_KEY_VICTIG in the environment or .env.local."""
 import sys
 
 from app import config, store
-from app.heal import bison, rank, rules, state
+from app.heal import bison, export, rank, rules, state
 
 
 def main():
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("snapshot", "rank"):
-        sys.exit("usage: python heal.py snapshot | rank")
+    if cmd not in ("snapshot", "rank", "warmup", "export"):
+        sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export")
     if not config.BISON_KEY_VICTIG:
         sys.exit("BISON_KEY_VICTIG is not set")
     store.init()
@@ -19,6 +19,14 @@ def main():
     state.save_snapshot(senders)
     print(f"snapshot saved: {len(senders)} senders (matches Bison's total)")
     if cmd == "snapshot":
+        return
+    if cmd in ("warmup", "export"):
+        # export backfills any missing warm-up week on its way, so both do the same work
+        d = export.run(bison, rules.effective(), senders)
+        print(f"exported {len(d['rows'])} sending domains, {len(d['history'])} trend days, "
+              f"{len(state.read('warmup.json', {}))} warm-up weeks")
+        for e in d["errors"]:
+            print("ERROR " + e)
         return
     r = rank.run(bison, rules.effective(), senders)
     print(f"{r['basis']} · {r['ranked_inboxes']} inboxes connected and in an active campaign")

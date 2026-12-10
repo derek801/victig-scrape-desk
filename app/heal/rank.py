@@ -6,6 +6,22 @@ from math import sqrt
 from . import state
 
 
+ROTATING = "already part of the rotation (parked, resting or a replacement)"
+RETIRED = "retired by the old rotation"
+CANCELLED = "cancelled at Hypertide"
+
+
+def held_domains(ledger):
+    """{domain: why} for domains that must never be picked again: cancelled ones, those the old rotation retired
+    (their inboxes can still be sitting in a campaign), and anything open in the new ledger."""
+    from .. import inbox, store
+    out = {d: CANCELLED for d in inbox.canceled()}
+    out.update({d: RETIRED for d, v in (store.kv_get("domain_lifecycle") or {}).items()
+                if v.get("state") in ("resting", "decommissioned")})
+    out.update({e["domain"]: ROTATING for e in ledger if e.get("status") in ("parked", "rested")})
+    return out
+
+
 def domain_of(sender):
     return sender["email"].split("@")[-1].lower()
 
@@ -54,16 +70,18 @@ def build(senders, camp_senders, base_day=None, base=None):
     return list(rows.values()), broken
 
 
-def score(rows, cfg, today, first_send, held=()):
+def score(rows, cfg, today, first_send, held=None):
     """Fill reply_rate, peers, peer_rate, exp, z and `excluded` (why a domain can never be parked) on each row.
     `first_send(row)` -> 'YYYY-MM-DD' or None; it is only asked about domains that pass the cheaper rules."""
+    held = held or {}
     sending = [r for r in rows if r["inboxes"]]
     cand = []
     for r in sending:
         r.update(excluded=None, reply_rate=r["rep"] / r["sent"] if r["sent"] else 0.0,
-                 peers=0, peer_rate=None, exp=None, z=None, first_send=None)
-        if r["domain"] in held or r["tags"]:
-            r["excluded"] = "already part of the rotation (parked, resting or a replacement)"
+                 peers=0, peer_rate=None, exp=None, z=None, first_send=None,
+                 held=held.get(r["domain"]) or (ROTATING if r["tags"] else None))
+        if r["held"]:
+            r["excluded"] = r["held"]
         elif not r["created"] or (today - _date(r["created"])).days < cfg["min_domain_age_days"]:
             r["excluded"] = f"younger than {cfg['min_domain_age_days']} days"
         elif r["sent"] < cfg["min_sends"]:
@@ -137,7 +155,7 @@ def run(source, cfg, senders=None):
             known[r["domain"]] = d
         return known[r["domain"]]
 
-    ranked = score(rows, cfg, today, first_send, held={e["domain"] for e in live})
+    ranked = score(rows, cfg, today, first_send, held=held_domains(ledger))
     state.write("first_send.json", known)
     picked, skipped = pick(ranked, cfg, sum(len(e.get("sender_ids") or []) for e in live))
     for r in ranked:

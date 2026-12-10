@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
-from .heal import state as heal_state
+from .heal import rules as heal_rules, state as heal_state
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -208,6 +208,16 @@ def favicon():
     return FileResponse(STATIC / "favicon.png", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/heal.js")
+def heal_js():
+    return FileResponse(STATIC / "heal.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/heal_rank.js")
+def heal_rank_js():
+    return FileResponse(STATIC / "heal_rank.js", media_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+
 @app.get("/")
 def index(request: Request):
     if not user(request):
@@ -386,6 +396,33 @@ def heal_rank(request: Request):
     """The latest self-healing ranking (read-only; made once a day after the inbox sync)."""
     need_user(request)
     return heal_state.read("rank.json") or {"date": None, "domains": []}
+
+
+@app.get("/api/heal/data")
+def heal_data(request: Request):
+    """What the Inbox Health page draws: the nightly export plus the rules as they stand now."""
+    need_user(request)
+    cfg = heal_rules.effective()
+    return {**(heal_state.read("data.json") or {"date": None, "rows": []}),
+            "today": heal_state.today().isoformat(),
+            "rules": {"effective": {k: cfg[k] for k in heal_rules.PAGE}, "limits": heal_rules.LIMITS}}
+
+
+@app.get("/api/heal/domain/{domain}")
+def heal_domain(domain: str, request: Request):
+    need_user(request)
+    t = (heal_state.read("timelines.json") or {}).get(domain)
+    if t is None:
+        raise HTTPException(404, "no history for that domain yet")
+    return t
+
+
+@app.post("/api/heal/rules")
+def heal_save_rules(request: Request, body: dict = Body(...)):
+    need_write(request)
+    cfg = heal_rules.save(body)
+    store.log("Self-healing picking rules saved: " + ", ".join(f"{k}={cfg[k]}" for k in heal_rules.PAGE if k in body))
+    return {k: cfg[k] for k in heal_rules.PAGE}
 
 
 @app.get("/api/bench/order/preview")

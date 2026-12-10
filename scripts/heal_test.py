@@ -94,4 +94,52 @@ try:
     check(False, "a short read fails loudly")
 except RuntimeError as e:
     check("says there are 3" in str(e), "a short read fails loudly")
+
+# ---- export, and the browser copy of the ranking ----
+import importlib                                      # noqa: E402
+import json                                           # noqa: E402
+import shutil                                         # noqa: E402
+import subprocess                                     # noqa: E402
+
+from app.heal import export                           # noqa: E402
+from scripts.heal_fake import Fake as Fleet           # noqa: E402
+
+importlib.reload(bison)
+for p in list((state.root() / "snapshots").glob("*.json")) + list(state.root().glob("*.json")):
+    p.unlink()
+store.kv_set("heal_rules", {})
+cfg = rules.effective()
+fleet = Fleet()
+gone = sorted({s["email"].split("@")[1] for s in fleet.senders_})[2]
+store.kv_set("domain_lifecycle", {gone: {"state": "resting"}})
+data = export.run(fleet, cfg, fleet.senders())
+check(not data["errors"] and data["rows"] and data["history"], "the export builds rows and the trend with no errors")
+check(all(len(r["d10"][0]) == 10 for r in data["rows"]), "every row has ten weekdays of history")
+check(next(r for r in data["rows"] if r["domain"] == gone)["held"] == rank.RETIRED,
+      "a domain the old rotation retired is never picked")
+t = state.read("timelines.json")[data["rows"][0]["domain"]]
+check(len(t["sent"]) == len(t["wscore"]) > 5 and t["totals"]["sent"] > 0, "each domain has weekly history and totals")
+check(data["history"][-1]["date"] <= data["date"] and all(dt.date.fromisoformat(h["date"]).weekday() < 5
+                                                           for h in data["history"]), "the trend is weekdays only")
+saved = rules.save({"min_sends": 10 ** 9, "auto_order": True, "max_orders_per_month": 12})
+check(saved["min_sends"] == 20000 and saved["auto_order"] is False and saved["max_orders_per_month"] == 3,
+      "the page cannot turn ordering on, and what it saves is clamped")
+
+if shutil.which("node"):
+    js = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "app", "static", "heal_rank.js")
+    for override in ({}, {"compare": "client", "min_days_sending": 0, "max_park_share": 0.02, "domains_per_cycle": 5},
+                     {"peer_overlap": 1.0, "min_peers": 20, "min_expected_replies": 50}):
+        c = {**cfg, **override}
+        py = rank.run(fleet, c, fleet.senders())
+        out = subprocess.run(["node", "-e", "const h=require(process.argv[1]);const i=JSON.parse(require('fs').readFileSync(0));"
+                              "const r=h.score(i.rows,i.cfg,i.today);console.log(JSON.stringify({r,p:h.pick(r,i.cfg,0)}))", js],
+                             input=json.dumps({"rows": data["rows"], "cfg": c, "today": data["date"]}),
+                             capture_output=True, text=True, check=True).stdout
+        got = json.loads(out)
+        same = [(d["domain"], d["excluded"], None if d["z"] is None else round(d["z"], 9)) for d in py["domains"]]
+        check(same == [(d["domain"], d["excluded"], None if d["z"] is None else round(d["z"], 9)) for d in got["r"]]
+              and py["next_park"] == [d["domain"] for d in got["p"]["picked"]],
+              f"the page's ranking matches rank.py ({override or 'default rules'})")
+else:
+    print("SKIP the page's ranking check (node is not installed)")
 print("all checks passed")

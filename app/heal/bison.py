@@ -69,3 +69,16 @@ def first_send(sender_ids, start, end):
             days = [d for d, n in series.get("dates") or [] if n]
             return min(days)[:10] if days else None
     raise RuntimeError("campaign-events/stats had no 'Sent' series")
+
+
+def events(sender_ids, start, end):
+    """Daily Sent / Replied / Interested / Bounced for these senders' campaign mail."""
+    return get("/campaign-events/stats", {"start_date": start, "end_date": end, "sender_email_ids[]": list(sender_ids)})["data"]
+
+
+def fleet_stats(start, end):
+    return get("/workspaces/v1.1/line-area-chart-stats", {"start_date": start, "end_date": end})["data"]
+
+
+def warmup(start, end):
+    return paged("/warmup/sender-emails", {"start_date": start, "end_date": end}, threads=4)
