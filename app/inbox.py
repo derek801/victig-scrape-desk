@@ -22,6 +22,7 @@ from . import alerts, config, health, store
 SYNC_EVERY_S = 6 * 3600
 MAX_CRIT_ALERTS = 5          # more critical domains than this at once = one summary, not one message each
 _running = threading.Lock()
+_heal_tried = 0.0
 
 
 # ---- canceled domains ----------------------------------------------------------------------------
@@ -431,19 +432,24 @@ def loop():
                 if sync():
                     from . import rotation          # after every good sync: plan (dry) or do (live) any needed swaps
                     rotation.run_cycle()
-                    _heal_rank()
+            _heal_rank()               # not tied to the sync, so a fresh deploy ranks (and snapshots) within minutes
         except Exception:
             store.log("inbox loop crashed: " + traceback.format_exc()[-400:], "error")
         time.sleep(600)
 
 
 def _heal_rank():
-    """Once a day, rank the domains (reads only) and keep the result for /api/heal/rank. Never raises."""
+    """Once a day, snapshot every sender and rank the domains (reads only), kept for /api/heal/rank. A failure is
+    retried after an hour. Never raises."""
+    global _heal_tried
     try:
         from .heal import bison, rank, rules, state
-        if (state.read("rank.json") or {}).get("date") == state.today().isoformat():
+        if (state.read("rank.json") or {}).get("date") == state.today().isoformat() or time.time() - _heal_tried < 3600:
             return
-        state.write("rank.json", rank.run(bison, rules.effective()))
+        _heal_tried = time.time()
+        senders = bison.senders()
+        state.save_snapshot(senders)
+        state.write("rank.json", rank.run(bison, rules.effective(), senders))
     except Exception as e:
         store.log(f"self-heal: ranking failed: {str(e)[:300]}", "warn")
 
