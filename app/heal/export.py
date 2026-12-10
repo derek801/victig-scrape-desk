@@ -163,5 +163,7 @@ def run(source, cfg, senders):
             "history": trend, "rotations": [{k: v for k, v in e.items() if k not in ("sender_ids", "campaigns")}
                                             for e in ledger if e.get("status") != "dry-run"],
             "campaigns": result["campaigns"], "not_connected": result["not_connected"], "errors": errors}
+    for e in errors:
+        store.log("self-heal export: " + e, "warn")
     state.write("data.json", data)
     return data

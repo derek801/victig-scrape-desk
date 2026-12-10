@@ -85,7 +85,7 @@ def score(rows, cfg, today, first_send, held=None):
         elif not r["created"] or (today - _date(r["created"])).days < cfg["min_domain_age_days"]:
             r["excluded"] = f"younger than {cfg['min_domain_age_days']} days"
         elif r["sent"] < cfg["min_sends"]:
-            r["excluded"] = f"fewer than {cfg['min_sends']} sends in the window"
+            r["excluded"] = f"fewer than {cfg['min_sends']} sends counted"
         elif cfg["min_days_sending"]:
             r["first_send"] = first_send(r)
             if not r["first_send"]:

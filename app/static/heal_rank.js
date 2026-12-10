@@ -9,7 +9,7 @@
     for(const r of rows){
       if(r.held)r.excluded=r.held;
       else if(!r.created||days(today,r.created)<cfg.min_domain_age_days)r.excluded=`younger than ${cfg.min_domain_age_days} days`;
-      else if(r.sent<cfg.min_sends)r.excluded=`fewer than ${cfg.min_sends} sends in the window`;
+      else if(r.sent<cfg.min_sends)r.excluded=`fewer than ${cfg.min_sends} sends counted`;
       else if(cfg.min_days_sending){
         if(!r.first_send)r.excluded="no campaign email on record";
         else if(days(today,r.first_send)<cfg.min_days_sending)r.excluded=`sending campaigns for under ${cfg.min_days_sending} days`;
