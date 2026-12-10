@@ -51,7 +51,6 @@ main{max-width:1320px;margin:0 auto;padding:20px 24px 60px;display:grid;gap:18px
 .banner.red{background:#fde8e8;color:#7f1d1d;border:1px solid #f7caca}
 .banner.green{background:#d1fae5;color:#064e3b;border:1px solid #a7f3d0}
 #staleBar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:70;box-shadow:0 10px 30px #0003;max-width:calc(100vw - 32px)}
-#inboxTable th,#inboxTable td{padding-left:6px;padding-right:6px}#inboxTable td.why{min-width:130px}#inboxTable .sub,#inboxTable .pill{white-space:nowrap}
 .banner.amber{background:#fff7e0;color:#78350f;border:1px solid #f6dfa0}
 .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
 .kpi{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--green-brand);border-radius:10px;padding:14px 18px}
@@ -113,11 +112,6 @@ main>*,.grid2>*{min-width:0}
 .kpis.side{grid-template-columns:1fr;gap:10px;position:sticky;top:76px}
 .kpis.side .kpi{padding:12px 16px}
 .kpis.side .kpi .v{font-size:26px}
-#inboxKpis .kpi[data-i="1"]{border-left-color:var(--green-brand)}
-#inboxKpis .kpi[data-i="2"]{border-left-color:var(--orange)}
-#inboxKpis .kpi[data-i="3"]{border-left-color:var(--orange-shade)}
-#inboxKpis .kpi[data-i="4"]{border-left-color:var(--red)}
-#inboxKpis .kpi[data-i="0"],#inboxKpis .kpi[data-i="5"],#inboxKpis .kpi[data-i="6"]{border-left-color:#c9c9c9}
 .card h2{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .sub3{margin:16px 0 4px;font-size:14px}
 tbody tr:hover td{background:#fafaf8}
@@ -160,31 +154,72 @@ dialog::backdrop{background:#2424248c;transition:opacity .2s}
   @starting-style{dialog[open]{transform:none}}
   button:active:not(:disabled){transform:none}
 }
-@media(max-width:900px){header{position:static}}
+@media(max-width:900px){header{position:relative}}
 
-/* ---- "why is it in this zone" hover card ---- */
-td.hv{cursor:help}
-td.hv:hover,td.hv:focus-visible{background:#f4f8ea}
-#whyTip{position:fixed;z-index:60;width:min(420px,calc(100vw - 16px));background:#fff;color:var(--ink);border:1px solid #d6d6d6;border-top:3px solid var(--green-brand);border-radius:10px;box-shadow:0 10px 30px #0003;padding:12px 14px;font-size:12.5px;pointer-events:none;opacity:0;transform:translateY(4px);transition:opacity .12s ease-out,transform .12s ease-out}
-#whyTip.on{opacity:1;transform:none}
-#whyTip p{margin:8px 0}
-#whyTip .big{font-family:var(--head);font-size:18px;margin-left:4px}
-#whyTip table{width:100%;border-collapse:collapse}
-#whyTip th{font-size:10.5px;padding:4px 6px}
-#whyTip td{padding:5px 6px;border-bottom:1px solid var(--line)}
-#whyTip tr:last-child td{border-bottom:0}
-#whyTip .n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-#whyTip .f{color:var(--mute);font-size:11.5px;font-weight:400}
-#whyTip .recent{margin:8px 0 6px;padding:8px 10px;background:var(--soft);border-radius:8px}
-#whyTip .recent .f{margin-top:4px}
-#whyTip tr.bad td{background:#fff6e5}
-#whyTip tr.bad td:last-child{color:var(--red);font-weight:600}
 #ctyTip{position:fixed;z-index:60;background:#fff;color:var(--ink);border:1px solid #d6d6d6;border-top:3px solid var(--green-brand);border-radius:10px;box-shadow:0 10px 30px #0003;padding:8px 12px;font-size:12.5px;pointer-events:none;opacity:0;transform:translateY(4px);transition:opacity .12s ease-out,transform .12s ease-out;white-space:nowrap}
 #ctyTip.on{opacity:1;transform:none}
 #ctyTip b{font-size:13.5px}#ctyTip .f{color:var(--mute);font-size:11.5px;margin-top:2px}
-@media (prefers-reduced-motion:reduce){#whyTip,#ctyTip{transition:none;transform:none}}
+@media (prefers-reduced-motion:reduce){#ctyTip{transition:none;transform:none}}
 @media(max-width:1000px){.shell{grid-template-columns:1fr}.kpis.side{position:static;grid-template-columns:repeat(2,1fr)}.kpis{grid-template-columns:repeat(2,1fr)}.grid2,.settings{grid-template-columns:1fr}.regions{grid-template-columns:repeat(2,1fr)}main{padding:14px 16px 40px}}
 @media(max-width:560px){.regions{grid-template-columns:1fr}.acct-table th:nth-child(5),.acct-table td:nth-child(5){display:none}}
+
+/* ---- Inbox Health: self-healing dashboard ---- */
+.heal-head{display:flex;gap:6px 18px;flex-wrap:wrap;align-items:baseline;justify-content:space-between}
+.heal-head p{margin:0;font-size:15px;max-width:68ch}
+#healWorkspace{grid-template-columns:repeat(3,minmax(0,1fr))}
+#healWorkspace .s,.rule .s,#healPreview .s{color:var(--mute);font-size:12px}
+#inboxBanners:empty,#healNotes:empty,#healCleanup:empty{display:none}
+.scrollx{overflow-x:auto}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+#healTable th,#healTable td{padding:7px 7px;vertical-align:middle}
+#healTable .c-dom{max-width:240px}#healTable .c-dom button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#healTable tr.off td{color:var(--mute)}
+#healTable tr.divider td{font-weight:600;font-size:12px;color:var(--mute);background:var(--soft)}
+#healTable .m-status{display:none}
+dialog .bd{overscroll-behavior:contain}
+@media(min-width:901px){html{scroll-padding-top:76px}}
+#healTable .why{color:var(--mute);font-size:12px;display:inline-block;min-width:130px}
+#healTable .c-status{max-width:200px}#healTable .pill{border-radius:10px}
+#healTable th{letter-spacing:.03em}
+button.link{border:0;background:none;padding:2px 0;color:inherit;font-weight:600;text-align:left;border-radius:3px}
+button.link:hover:not(:disabled){background:none;text-decoration:underline}
+button.score{text-decoration:underline dotted;text-underline-offset:3px}button.score.att{color:var(--red)}
+.viz svg,#dlgBody svg{display:block;max-width:100%}
+.viz text,#dlgBody svg text{font-size:11px;fill:#667085}
+svg .grid{stroke:#eef0f5}svg .line{fill:none;stroke:var(--green-shade);stroke-width:2}
+svg .pt{fill:transparent}svg .pt:hover{fill:var(--green-shade)}
+svg .mark line{stroke:var(--charcoal);stroke-dasharray:3 3}svg .mark .hit{fill:transparent}svg .mark .badge{fill:var(--charcoal)}svg .mark text.badgetext{fill:#fff;font-weight:700}
+svg .future{fill:#f0f1ec}
+svg .sbar{fill:#b9c9a0}svg .zero{stroke:#9a9a9a;stroke-dasharray:2 3}
+svg line.below{stroke:var(--red);stroke-width:1.6}svg line.above{stroke:#8a8a8a;stroke-width:1.4}
+svg .warm{fill:#f3f4f1}svg .rest{fill:#FF9000;fill-opacity:.18;pointer-events:none}svg .sbar.part{fill-opacity:.45}svg .okpt{fill:var(--green-shade)}svg .lowpt{fill:var(--red)}
+.rules{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px;align-items:start}
+.rule{padding:9px 0;border-bottom:1px solid var(--line);line-height:2}.rule .s{line-height:1.5}
+.rule input{width:86px;margin:0 6px}.rule select{margin:0 6px;max-width:100%}
+.actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px}
+#healPreview{background:var(--soft);border-radius:10px;padding:14px 16px;position:sticky;top:76px}
+#healPreview h3{margin:0 0 8px;font-size:14px}#healPreview ol{margin:0;padding-left:18px}#healPreview li{margin-bottom:8px;overflow-wrap:anywhere}
+table.math td{padding:7px 8px}
+.life{list-style:none;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;padding:0;margin:10px 0}
+.life li{border-top:3px solid var(--line);padding-top:6px;color:var(--mute);font-size:12px}.life li.done{border-color:var(--green-brand);color:var(--ink)}.life li span{display:block;color:var(--mute)}
+body:has(dialog[open]){overflow:hidden}
+#oldRotation{overflow:hidden}
+#dlgTitle{overflow-wrap:anywhere}
+@media(max-width:1100px){#healTable .c-spark{display:none}}
+@media(max-width:900px){#healTable .c-sends{display:none}#healLog .c-mid{display:none}}
+@media(max-width:420px){#healTable .c-dom{max-width:104px}.card{padding:14px 12px}main{padding-left:12px;padding-right:12px}}
+@media(max-width:900px){.rules{grid-template-columns:minmax(0,1fr)}.rules{grid-template-columns:1fr}#healPreview{position:static}#healTable .c-warm,#healTable .c-inb,#healTable .c-n{display:none}}
+@media(max-width:700px){
+  #healWorkspace{grid-template-columns:1fr}.life{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #healTable .c-grp,#healTable .c-sends,#healTable .c-status{display:none}#healTable .m-status{display:block}
+  #healTable th,#healTable td{padding:7px 4px}#healTable .c-dom{max-width:none}
+  #healTable .c-dom button{white-space:normal;overflow:visible;overflow-wrap:anywhere}
+  #healTable .why{min-width:0;font-size:11px}#healTable .pill{white-space:normal;font-size:11px}#healTable th{letter-spacing:.02em}
+  #healLog th,#healLog td{padding:7px 4px}#healLog td{overflow-wrap:anywhere}#healLog th{letter-spacing:0}#healLog .c-mid{display:none}
+  .rule input,.rule select{font-size:16px}
+  header::after{width:110px;bottom:auto;height:56px}header .sub{display:none}
+}
+@media(max-width:420px){.card{padding:14px 12px}main{padding-left:12px;padding-right:12px}}
 </style>
 </head>
 <body>
@@ -198,22 +233,38 @@ td.hv:hover,td.hv:focus-visible{background:#f4f8ea}
   <button id="btnPause" class="deskonly"></button>
 </header>
 <main id="inboxMain" hidden>
- <div class="shell">
-  <aside class="kpis side" id="inboxKpis"></aside>
-  <div class="col">
+  <div class="heal-head"><p>Sending domains ranked by how far their reply rate is below domains on the same campaigns. Resting and replacing the weakest each month is not switched on yet.</p><span class="muted small" id="healUpdated">Loading…</span></div>
   <div id="inboxBanners" style="display:grid;gap:8px"></div>
-  <section class="card">
-    <h2>Reply rate &amp; bounce rate by day <small id="trendNote"></small></h2>
-    <div id="trendChart" style="width:100%"></div>
-    <div id="trendSwaps" class="small" style="margin-top:6px"></div>
+  <div class="kpis" id="healWorkspace" hidden></div>
+  <div id="healNotes" style="display:grid;gap:8px"></div>
+  <div class="muted small" id="healCleanup"></div>
+  <section class="card" id="healTrendCard" hidden>
+    <h2>Is it working? <small>reply rate over the previous 7 days, weekdays only</small></h2>
+    <div id="healTrend" class="viz"></div>
+    <div class="muted small" id="healTrendNote"></div>
+    <details id="healEvents" class="small" hidden><summary class="muted">List the rotation steps</summary><ul id="healEventList"></ul></details>
   </section>
-  <details class="card fold" id="domainsFold"><summary><h2>Sending domains <small id="inboxNote"></small></h2></summary>
-    <div class="filters" id="inboxFilters"></div>
-    <div style="overflow-x:auto"><table id="inboxTable"></table></div>
-    <div class="muted small" style="margin-top:8px" id="inboxFoot"></div>
+  <section class="card" id="healDomainsCard" hidden>
+    <h2>Domains, weakest first</h2>
+    <p class="muted small" id="healWindow" style="margin:-6px 0 10px"></p>
+    <div class="filters"><button onclick="healAll=!healAll;drawDomains(healRanked(healRules()))" id="healShowAll"></button><button onclick="healOff=!healOff;drawDomains(healRanked(healRules()))" id="healShowOff"></button></div>
+    <div class="scrollx"><table id="healTable"></table></div>
+  </section>
+  <section class="card" id="healLogCard" hidden>
+    <h2>Rotations</h2>
+    <div class="scrollx"><table id="healLog"></table></div>
+  </section>
+  <details class="card fold" id="healRulesCard" hidden>
+    <summary><h2>How a domain gets picked <small>saving changes the ranking; nothing is parked or bought yet</small></h2></summary>
+    <div class="rules">
+      <div><div id="healRules"></div>
+        <div class="actions"><button class="primary" id="healSave" onclick="saveRules()" disabled>Save rules</button><button id="healDiscard" onclick="discardRules()" disabled>Discard</button><span class="muted small" id="healRulesNote" role="status"></span></div><div class="muted small" id="healWould"></div></div>
+      <aside id="healPreview" aria-live="polite"></aside>
+    </div>
   </details>
-  <section class="card">
-    <h2>Bench &amp; rotation <small id="rotNote"></small></h2>
+  <details class="card fold" id="oldRotation">
+    <summary><h2>Old bench rotation <small id="rotNote"></small></h2></summary>
+    <p class="muted small">Will be replaced by the monthly rotation once that is switched on. Leave it on dry run: live swaps here would act separately from the new ranking.</p>
     <div class="filters" style="margin-bottom:12px"><button onclick="rotMode()" id="btnRotMode" hidden></button><span class="muted small" id="rotModeNote"></span></div>
     <div class="filters" style="margin-bottom:8px"><button onclick="rotTest('simulate')" id="btnSim">Run test (simulation)</button><button onclick="rotTest('dry')" id="btnDry">Check now (dry run on real data)</button><span class="muted small" id="rotTestNote">The simulation uses fake data and changes nothing. Check now reads your real Bison and Hypertide but only plans; nothing is swapped or bought.</span></div>
     <div class="filters" style="margin-bottom:8px"><button onclick="benchOrder()" id="btnOrder">Order bench domains…</button><label class="small muted">How many <input type="number" id="orderCount" min="1" max="50" value="1" style="width:60px"></label><span class="muted small">Shows the names, the plan and who the mailboxes are under, and asks you to confirm before anything is bought.</span></div>
@@ -225,9 +276,7 @@ td.hv:hover,td.hv:focus-visible{background:#f4f8ea}
     <ul class="small" id="rotPerson" style="margin:0 0 8px 18px"></ul>
     <details class="fold inner"><summary>Audit log <small class="muted">latest 3 checks; older ones in the dropdown</small></summary>
     <div id="rotLog"></div></details>
-  </section>
-  </div>
- </div>
+  </details>
 </main>
 <main id="deskMain">
  <div class="shell">
@@ -292,8 +341,10 @@ td.hv:hover,td.hv:focus-visible{background:#f4f8ea}
  </div>
 </main>
 
-<dialog id="dlg"><div class="hd"><b id="dlgTitle"></b><button onclick="dlg.close()">Close</button></div><div class="bd" id="dlgBody"></div></dialog>
+<dialog id="dlg" aria-labelledby="dlgTitle"><div class="hd"><b id="dlgTitle"></b><button onclick="dlg.close()">Close</button></div><div class="bd" id="dlgBody"></div></dialog>
 
+<script src="/heal_rank.js"></script>
+<script src="/heal.js"></script>
 <script>
 const BANDS={B:"1-10",C:"11-50",D:"51-200",E:"201-500",F:"501-1,000",G:"1,001-5,000",H:"5,001-10,000",I:"10,001+"};
 const ACOL={max:"#2563eb",blake:"#7c3aed",derek:"#d97706",dustin:"#059669",brent:"#dc2626",morgan:"#0891b2",stephen:"#64748b"};
@@ -393,10 +444,10 @@ function clayDup(id){
   if(!dlg.open)dlg.showModal();
 }
 async function clayReplace(id){const u=$("newClayUrl").value.trim();if(!u)return;if(!confirm("Archive the old table and start tracking the new one at 0 rows?"))return;await api(`/api/clay/${id}/replace`,{url:u});dlg.close();load()}
-let TAB="desk", inboxData=null, inboxFilter="all";
+let TAB="desk", inboxData=null;
 function showTab(t){TAB=t;document.body.classList.toggle("inboxtab",t==="inbox");$("deskMain").hidden=t!=="desk";$("inboxMain").hidden=t!=="inbox";
   $("tabDesk").classList.toggle("on",t==="desk");$("tabInbox").classList.toggle("on",t==="inbox");history.replaceState(null,"",t==="inbox"?"#inbox":location.pathname);document.title="RevOps · "+(t==="inbox"?"Inbox Health":"Scrape Desk");if(t==="inbox")loadInbox()}
-async function loadInbox(){inboxData=await api("/api/inbox");renderInbox();try{renderTrend(await api("/api/inbox/trend"))}catch(e){$("trendNote").textContent="could not load"}try{renderRotation(await api("/api/rotation"))}catch(e){$("rotNote").textContent="could not load"}}
+async function loadInbox(){loadHeal();try{const r=await fetch("/api/inbox");if(r.status===401){location.href="/login";return}if(!r.ok)throw new Error("status "+r.status);inboxData=await r.json();renderInbox()}catch(e){console.error(e)}try{renderRotation(await api("/api/rotation"))}catch(e){$("rotNote").textContent="could not load"}}
 async function benchOrder(){
   const out=$("rotTestOut"),btn=$("btnOrder");btn.disabled=true;
   try{
@@ -449,7 +500,7 @@ const bannerKey=t=>String(t).replace(/\d[\d,.]*/g,"#").slice(0,160);
 function hiddenBanners(){try{return JSON.parse(localStorage.getItem("hiddenBanners")||"{}")}catch(e){return {}}}
 function hideBanner(i){const k=window._bk[i];const h=hiddenBanners();h[k]=1;try{localStorage.setItem("hiddenBanners",JSON.stringify(h))}catch(e){}refreshBanners()}
 function showHiddenBanners(){try{localStorage.removeItem("hiddenBanners")}catch(e){}refreshBanners()}
-function refreshBanners(){if(inboxData)renderInbox();if(rotData)renderRotation(rotData)}
+function refreshBanners(){if(healData)renderHeal();if(inboxData)renderInbox();if(rotData)renderRotation(rotData)}
 function hideable(items){ // items: [[cls,text,html?,style?]] -> {html, hidden}
   window._bk=window._bk||[];const h=hiddenBanners();let n=0,out=[];
   for(const [cls,text,html,style] of items){const k=bannerKey(text);if(h[k]){n++;continue}
@@ -474,115 +525,13 @@ function renderRotation(r){rotData=r;
   const wasOpen=$("rotLog").querySelector("details")?.open;
   $("rotLog").innerHTML=groups.length?groups.slice(0,3).map(grp).join("")+(groups.length>3?`<details${wasOpen?" open":""}><summary class="muted" style="cursor:pointer;margin:4px 0">Older checks (${groups.length-3})</summary>${groups.slice(3).map(grp).join("")}</details>`:""):`<div class="muted">Nothing yet.</div>`;
 }
-function renderTrend(t){
-  const pts=t.days||[], W=Math.max(320,($("trendChart").parentElement.clientWidth||840)-40), H=230, pl=40, pr=12, pt=14, pb=26;
-  if(!pts.length){$("trendChart").innerHTML=`<div class="muted">Nothing to draw yet: the daily numbers build up from each day's sync.</div>`;$("trendSwaps").innerHTML="";return}
-  const days=[], last=new Date(pts[pts.length-1].day+"T12:00:00"), first=new Date(pts[0].day+"T12:00:00");
-  for(let d=new Date(first);d<=last;d.setDate(d.getDate()+1))days.push(d.toISOString().slice(0,10));
-  (t.swaps||[]).forEach(w=>{if(!days.includes(w.day)&&w.day>=days[0]&&w.day<=days[days.length-1])days.push(w.day)});days.sort();
-  const idx=d=>days.indexOf(d), x=d=>pl+(days.length<2?0:idx(d)/(days.length-1)*(W-pl-pr));
-  const vals=pts.flatMap(p=>[p.reply_pct,p.bounce_pct]).filter(v=>v!=null).concat([t.reply_good_pct||0]);
-  const mx=Math.max(1,Math.ceil(Math.max(...vals)*1.15*2)/2), y=v=>H-pb-(v/mx)*(H-pb-pt);
-  let svg=`<svg width="${W}" height="${H}" role="img" aria-label="reply rate and bounce rate by day">`;
-  const step=mx<=2?0.5:mx<=5?1:2;
-  for(let v=0;v<=mx+1e-9;v+=step)svg+=`<line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="#eef0f5"/><text x="${pl-6}" y="${y(v)+4}" text-anchor="end" font-size="10.5" fill="#667085">${v}%</text>`;
-  if(t.reply_good_pct)svg+=`<line x1="${pl}" x2="${W-pr}" y1="${y(t.reply_good_pct)}" y2="${y(t.reply_good_pct)}" stroke="var(--green)" stroke-dasharray="4 4" opacity=".6"><title>Reply-rate goal: ${t.reply_good_pct}%</title></line>`;
-  days.forEach((d,i)=>{if(i%Math.ceil(days.length/8)===0||i===days.length-1)svg+=`<text x="${x(d)}" y="${H-8}" text-anchor="middle" font-size="10.5" fill="#667085">${d.slice(5).replace("-","/")}</text>`});
-  (t.swaps||[]).forEach(w=>{if(idx(w.day)<0)return;const tip=w.moves.map(m=>`out ${m.out} → in ${m.in||"?"}`).join("\n");
-    svg+=`<line x1="${x(w.day)}" x2="${x(w.day)}" y1="${pt}" y2="${H-pb}" stroke="#333333" stroke-dasharray="3 3"/><g><title>${esc(w.day+"\n"+tip)}</title><rect x="${x(w.day)-14}" y="0" width="28" height="14" rx="7" fill="#333333"/><text x="${x(w.day)}" y="10.5" text-anchor="middle" font-size="9.5" fill="#fff" font-weight="700">⇄ ${w.moves.length}</text></g>`});
-  for(const [k,col] of [["reply_pct","var(--green)"],["bounce_pct","var(--red)"]]){
-    const seg=pts.filter(p=>p[k]!=null);if(!seg.length)continue;
-    svg+=`<polyline fill="none" stroke="${col}" stroke-width="2" points="${seg.map(p=>x(p.day).toFixed(1)+","+y(p[k]).toFixed(1)).join(" ")}"/>`+seg.map(p=>`<circle cx="${x(p.day)}" cy="${y(p[k])}" r="3" fill="${col}"><title>${p.day}: ${k==="reply_pct"?"reply":"bounce"} ${p[k]}% (${fmt(k==="reply_pct"?p.replied:p.bounced)} of ${fmt(p.sent)} sent)</title></circle>`).join("")}
-  $("trendChart").innerHTML=svg+`</svg><div class="legend"><span><span class="dot" style="background:var(--green)"></span>Reply rate</span><span><span class="dot" style="background:var(--red)"></span>Bounce rate</span>${t.reply_good_pct?`<span>dashed = ${t.reply_good_pct}% reply goal</span>`:""}<span><span class="dot" style="background:#7c3aed"></span>⇄ domains swapped out/in that day</span></div>`;
-  $("trendNote").textContent=`each day's growth in sends, replies and bounces across live domains · days under ${t.min_sends} sends left off`;
-  $("trendSwaps").innerHTML=(t.swaps||[]).length?"<b>Swaps:</b> "+t.swaps.slice().reverse().map(w=>w.moves.map(m=>`${w.day.slice(5).replace("-","/")}: <span class="muted">out</span> ${esc(m.out)} <span class="muted">→ in</span> ${esc(m.in||"?")}`).join("; ")).join("; "):`<span class="muted">No domains swapped yet.</span>`}
-async function inboxSync(){await api("/api/inbox/sync",{});$("inboxNote").textContent="syncing… (takes a couple of minutes)";setTimeout(loadInbox,20000)}
-function spark(v){if(!v||v.length<2)return "";const w=64,h=18,lo=Math.min(...v),hi=Math.max(...v),r=hi-lo||1;
-  const pts=v.map((y,i)=>`${(i/(v.length-1)*w).toFixed(1)},${(h-2-(y-lo)/r*(h-4)).toFixed(1)}`).join(" ");
-  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="vertical-align:middle"><polyline fill="none" stroke="currentColor" stroke-width="1.5" points="${pts}"/></svg>`}
-function trendCell(x){const t=x.trend;if(!t)return `<span class="muted small">building…</span>`;
-  const up=t.pp>=0.05,down=t.pp<=-0.05,col=up?"var(--red)":down?"var(--green)":"var(--mute)",arrow=up?"▲":down?"▼":"▬";
-  const tip=`${t.days}-day change in the lifetime rate`+(x.recent_rate!=null?`; sends in that period bounced at ${x.recent_rate}%`:"");
-  return `<span title="${esc(tip)}" style="color:${col};white-space:nowrap">${spark(x.spark)} ${arrow} ${t.pp>0?"+":""}${t.pp}</span>`}
-let whyData={};
-const SIGNALS={reply:"Reply rate",bounce:"Bounce rate",warmup:"Warm-up score",auth:"SPF / DKIM / DMARC / MX",volume:"Volume vs daily limit",positive:"Positive replies",complaints:"Spam complaints",blacklist:"Blacklists"};
-function signalFact(k,h){const i=h.inputs||{};
-  if(k==="reply")return i.reply_pct==null?"–":`${i.reply_pct}% lifetime (${fmt(i.replied)} of ${fmt(i.sent)} sent)${i.reply_goal?`, goal ${i.reply_goal}%+`:""}`;
-  if(k==="bounce")return i.bounce_pct==null?"–":`${i.bounce_pct}% lifetime (${fmt(i.bounced)} of ${fmt(i.sent)} sent)`;
-  if(k==="warmup")return i.warmup==null?"–":`${Math.round(i.warmup)} average, mailboxes with warm-up on`;
-  if(k==="auth"){const d=i.dns||{},miss=["spf","dkim","dmarc","mx"].filter(x=>!d[x]);return miss.length?`missing ${miss.map(x=>x.toUpperCase()).join(", ")}`:"all four present"}
-  if(k==="volume")return i.util==null?"–":`${Math.round(i.util*100)}% of the daily limit`;
-  return ""}
-function recentHtml(h){const r=h.recent;if(!r)return `<p class="f">Recent days: not enough sends in the last 7-14 days to show.</p>`;
-  const spike=r.bounce_pct>=2;
-  return `<div class="recent"><b>Last ${r.basis} (for information)</b><br>Reply ${r.reply_pct}% (${fmt(r.replied)} of ${fmt(r.sent)} sent) · Bounce <span class="${spike?"att":""}">${r.bounce_pct}%</span> (${fmt(r.bounced)})<div class="f">Replies in recent days do not move the zone (replies arrive days after a send). A bounce rate of 2%+ caps it at Danger, 5%+ sends it to Retire.</div></div>`}
-function whyHtml(dom){
-  const h=whyData[dom];if(!h)return"";
-  const zn={healthy:"Healthy",watch:"Watch",danger:"Danger",retire:"Retire",new:"Too few sends"}[h.zone];
-  if(h.score==null)return `<b>${esc(dom)}</b><p>Not enough sends yet to score this domain.</p>`;
-  const f=h.factors||{},tw=Object.values(f).reduce((a,v)=>a+v.weight,0)||1;
-  const rows=Object.entries(f).map(([k,v])=>({k,v,lost:v.weight*(100-v.score)/tw,earned:v.weight*v.score/tw})).sort((a,b)=>b.lost-a.lost);
-  let head;
-  if((h.hard_fail||[]).length)head=`Sent straight to <b>Retire</b> by a hard-fail: ${esc(h.hard_fail.join("; "))}.`;
-  else if((h.capped||[]).length)head=`Held at <b>Danger</b> by a limit that caps the zone whatever the score: ${esc(h.capped.join("; "))}.`;
-  else{const zi={healthy:"75 or more",watch:"55 to 74",danger:"35 to 54",retire:"under 35"}[h.zone];
-    const next=h.zone==="danger"?55:h.zone==="watch"?75:h.zone==="retire"?35:null;
-    head=`Score <b>${h.score}</b> is in <b>${zn}</b> (${zi}).`+(next?` It needs <b>${(next-h.score).toFixed(1)}</b> more points to reach ${next===55?"Watch":next===75?"Healthy":"Danger"}.`:"")}
-  const tr=rows.map(r=>`<tr class="${r.lost>=5?"bad":""}"><td>${SIGNALS[r.k]||r.k}<div class="f">${esc(signalFact(r.k,h))}</div></td><td class="n">${r.v.score}</td><td class="n">${r.lost<0.05?"–":"−"+r.lost.toFixed(1)}</td></tr>`).join("");
-  return `<b>${esc(dom)}</b> <span class="pill ${h.zone}">${zn}</span> <b class="big">${h.score}</b>
-    <p>${head}</p>
-    <table><tr><th>Signal</th><th class="n">Score /100</th><th class="n">Points lost</th></tr>${tr}</table>
-    ${recentHtml(h)}
-    <p class="f">The score uses lifetime numbers, so a quiet week cannot move a domain. ${h.coverage}% of the weight measured.<br>Not scored: positive replies, spam complaints, blacklists.</p>`}
-(function(){
-  const tip=document.createElement("div");tip.id="whyTip";tip.setAttribute("role","tooltip");tip.hidden=true;document.body.appendChild(tip);
-  let cur=null;
-  function show(el){const dom=el.dataset.why;if(!whyData[dom])return;cur=el;tip.innerHTML=whyHtml(dom);tip.hidden=false;
-    const r=el.getBoundingClientRect(),tw=tip.offsetWidth,th=tip.offsetHeight;
-    let x=Math.min(Math.max(8,r.left),innerWidth-tw-8),y=r.bottom+6;if(y+th>innerHeight-8)y=Math.max(8,r.top-th-6);
-    tip.style.left=x+"px";tip.style.top=y+"px";tip.classList.add("on")}
-  function hide(){tip.classList.remove("on");tip.hidden=true;cur=null}
-  document.addEventListener("mouseover",e=>{const el=e.target.closest&&e.target.closest("[data-why]");if(el&&el!==cur)show(el);else if(!el&&!e.target.closest("#whyTip"))hide()});
-  document.addEventListener("focusin",e=>{const el=e.target.closest&&e.target.closest("[data-why]");if(el)show(el)});
-  document.addEventListener("focusout",hide);
-  document.addEventListener("keydown",e=>{if(e.key==="Escape")hide()});
-  document.addEventListener("scroll",hide,true);
-  document.addEventListener("click",e=>{const el=e.target.closest&&e.target.closest("[data-why]");if(el&&matchMedia("(hover:none)").matches)show(el)});
-})();
 function renderInbox(){
   const d=inboxData;if(!d)return;
-  whyData={};
-  const b=[],ago0=d.sync&&d.sync.at?ago(d.sync.at):"not yet";
-  if(!d.configured)b.push(["amber","No Bison key yet (BISON_KEY_VICTIG), so there is nothing to read."]);
+  const b=[];
+  if(!d.configured)b.push(["amber","The desk is not connected to Bison, so these numbers will not update."]);
   if(d.sync&&d.sync.error)b.push(["red",`The last sync failed: ${d.sync.error}`]);
   (d.alerts||[]).forEach(t=>b.push(["red",t]));
-  const c=d.counts;
-  const rc=d.reply_counts||{};
-  if(d.canceled){const k=d.canceled;b.push(["amber",`Hypertide canceled ${fmt(k.domains)} domains that still have ${fmt(k.mailboxes)} mailboxes in Bison (${fmt(k.not_connected)} not connected, ${fmt(k.still_connected)} showing connected), as of the last sync ${ago0}. They are left out of every number on this page. Mailboxes deleted in Bison since then drop off at the next sync.`])}
   const hb=hideable(b);$("inboxBanners").innerHTML=hb.html+hiddenLink(hb.hidden);
-  const z=d.zones||{};
-  $("inboxKpis").innerHTML=[[fmt(d.domains.length),"Sending domains"],[fmt(z.healthy||0),"Healthy (75+)"],[fmt(z.watch||0),"Watch (55-74)"],[fmt(z.danger||0),"Danger (35-54)"],[fmt(z.retire||0),"Retire (under 35 or hard-fail)"],[d.reply_rate==null?"–":d.reply_rate+"%","Reply rate overall (lifetime)"],[fmt(d.disconnected),`Mailboxes not connected of ${fmt(d.mailboxes)}`]]
-    .map(([v,l],i)=>`<div class="kpi" data-i="${i}"><div class="v" style="${i===4&&z.retire?"color:var(--red)":i===3&&z.danger?"color:var(--amber)":""}">${v}</div><div class="l">${l}</div></div>`).join("");
-  $("inboxNote").textContent=d.sync&&d.sync.at?`synced ${ago(d.sync.at)} · ${d.rate==null?"":d.rate+"% lifetime bounce overall"}`:"not synced yet";
-  const f=[["all","All"],["retire","Retire"],["danger","Danger"],["watch","Watch"],["healthy","Healthy"],["swapped","Swapped out"],["lowreply","Low reply"],["disc","Has disconnected"]];
-  $("inboxFilters").innerHTML=f.map(([k,l])=>`<button class="${inboxFilter===k?"on":""}" onclick="inboxFilter='${k}';renderInbox()">${l}</button>`).join("")+`<button style="margin-left:auto" onclick="inboxSync()">Sync now</button>`;
-  const rows=d.domains.filter(x=>inboxFilter==="all"||(inboxFilter==="disc"?x.connected<x.mailboxes:inboxFilter==="lowreply"?(x.reply_band==="critical"||x.reply_band==="warn"):inboxFilter==="swapped"?x.swapped_out:x.health.zone===inboxFilter&&!x.swapped_out)).map(x=>{
-    const label={critical:"Critical",warn:"Warning",ok:"OK",new:"Too few sends"}[x.band];
-    const rl={critical:"Critical",warn:"Warning",ok:"OK",new:"Too few sends"}[x.reply_band];
-    const h=x.health,zn={healthy:"Healthy",watch:"Watch",danger:"Danger",retire:"Retire",new:"Too few sends"}[h.zone];
-    const why=[...(h.hard_fail||[]),...(h.capped||[])].join("; ")||(h.drag?`${h.drag.label} (-${h.drag.points})`:"–");
-    const ht=h.trend==null?"–":(h.trend>0?"+":"")+h.trend;
-    whyData[x.domain]=h;
-    const zonePill=x.swapped_out?`<span class="pill new" title="${esc(x.replaced_by?"Replaced by "+x.replaced_by:"Taken off its campaigns")}">Swapped out</span>`:`<span class="pill ${h.zone}">${zn}</span>`;
-    return `<tr><td><b>${esc(x.domain)}</b><div class="muted small sub">${[x.ht_status&&"Hypertide: "+esc(x.ht_status),x.created&&"ordered "+esc(x.created)].filter(Boolean).join(" · ")}</div></td><td class="hv" tabindex="0" data-why="${esc(x.domain)}"><b>${h.score==null?"–":h.score}</b>${h.trend==null?"":`<div class="small muted sub" title="Score change over 7 days">${ht} in 7d</div>`}</td><td class="hv" tabindex="0" data-why="${esc(x.domain)}">${zonePill}</td><td class="small why hv" tabindex="0" data-why="${esc(x.domain)}">${esc(why)}</td>
-      <td>${x.reply_band==="new"?`<span class="pill new">${rl}</span>`:`<span class="pill ${x.reply_band}" title="Lower is worse">${x.reply_rate}%</span>`}<div class="muted small sub">${fmt(x.replied||0)} of ${fmt(x.sent)}</div></td>
-      <td>${x.band==="new"?`<span class="pill new">${label}</span>`:`<span class="pill ${x.band}">${x.rate}%</span>`}<div class="muted small sub">${fmt(x.bounced)} of ${fmt(x.sent)}</div></td>
-      <td>${trendCell(x)}</td>
-      <td><span class="sub">${x.connected} <span class="muted small">/ ${x.mailboxes}</span></span>${x.connected<x.mailboxes?`<div class="att small sub">${x.mailboxes-x.connected} off</div>`:""}</td>
-      <td>${x.warmup}</td></tr>`}).join("");
-  $("inboxTable").innerHTML=`<tr><th>Domain</th><th>Score</th><th>Zone</th><th>Top drag / reason</th><th>Reply rate</th><th>Lifetime bounce</th><th title="Change in the lifetime bounce rate, in percentage points">Bounce trend</th><th>Connected</th><th title="Mailboxes with warm-up on">Warmup</th></tr>${rows||`<tr><td colspan="9" class="muted">Nothing matches.</td></tr>`}`;
-  const w=d.weights||{};
-  $("inboxFoot").textContent=`Health score 0-100 = weighted average of what we can measure (${Object.entries(w).map(([k,v])=>k+" "+v).join(", ")}); signals we cannot read yet (spam complaints, blacklists) are left out, not counted as passes. Reply rate is judged against the team's 1% goal. Positive replies are not scored (they depend on the list and offer, not the domain), and the warm-up score only counts for mailboxes that still have warm-up switched on. Hard-fails (complaints 0.3%+, no SPF and DMARC, blacklist, 5%+ recent bounce) go straight to Retire; 2%+ recent bounce caps at Danger. The score and zone use lifetime numbers, so a quiet week cannot move a domain or trigger a swap; the last 7-14 days (needs ${d.window_min_sends||200}+ sends) is shown on hover, and only a bounce spike there (2%+ caps at Danger, 5%+ retires) changes the zone. Hover a domain's score, zone or reason to see exactly why it is there. Reply rate = replies ÷ sends for the whole domain (the headline signal: lower is worse; judged once it has ${d.reply_min_sends}+ sends; under ${d.reply_warn_pct}% warning, under ${d.reply_crit_pct}% critical). Sorted worst score first. Lifetime bounce = bounced ÷ sent, judged once it has ${d.min_sends}+ sends. Trend = change in the lifetime rate over about 7 days, from a daily snapshot (it builds up from the first sync). Read-only: nothing is paused, bought or swapped from this tab yet.`+(d.hypertide?"":" (Hypertide key not set: status column empty.)");
 }
 function renderChart(){
   const keys=S.accounts.map(a=>a.key), days=[];
@@ -682,7 +631,7 @@ async function drawMap(){
     if(x+w>innerWidth-8)x=e.clientX-w-14;if(y+h>innerHeight-8)y=e.clientY-h-14;
     tip.style.left=Math.max(8,x)+"px";tip.style.top=Math.max(8,y)+"px";tip.classList.add("on")});
   document.addEventListener("mouseleave",hide);addEventListener("scroll",hide,true)})();
-load();setInterval(()=>{if(!dlg.open)load()},30000);setInterval(()=>{if(TAB==='inbox')loadInbox()},120000);if(location.hash==='#inbox')showTab('inbox');
+load();setInterval(()=>{if(!dlg.open)load()},30000);setInterval(()=>{if(TAB==='inbox'&&!dlg.open)loadInbox()},120000);if(location.hash==='#inbox')showTab('inbox');
 </script>
 </body>
 </html>

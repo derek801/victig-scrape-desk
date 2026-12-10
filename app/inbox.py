@@ -439,17 +439,17 @@ def loop():
 
 
 def _heal_rank():
-    """Once a day, snapshot every sender and rank the domains (reads only), kept for /api/heal/rank. A failure is
-    retried after an hour. Never raises."""
+    """Once a day, snapshot every sender, rank the domains and rebuild the Inbox Health page's data (reads only).
+    A failure is retried after an hour. Never raises."""
     global _heal_tried
     try:
-        from .heal import bison, rank, rules, state
-        if (state.read("rank.json") or {}).get("date") == state.today().isoformat() or time.time() - _heal_tried < 3600:
+        from .heal import bison, export, rules, state
+        if (state.read("data.json") or {}).get("date") == state.today().isoformat() or time.time() - _heal_tried < 3600:
             return
         _heal_tried = time.time()
         senders = bison.senders()
         state.save_snapshot(senders)
-        state.write("rank.json", rank.run(bison, rules.effective(), senders))
+        export.run(bison, rules.effective(), senders)
     except Exception as e:
         store.log(f"self-heal: ranking failed: {str(e)[:300]}", "warn")
 

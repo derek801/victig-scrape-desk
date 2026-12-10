@@ -31,6 +31,20 @@ def clamp(key, value, default):
     return int(round(v)) if isinstance(lim[0], int) else float(v)
 
 
+# Buying stays off until a person has approved a first real order, so the page cannot change these two.
+PAGE = [k for k in LIMITS if k not in ("auto_order", "max_orders_per_month")]
+
+
+def save(values):
+    """Rules saved from the page: only the ones it shows, each clamped."""
+    cfg, saved = effective(), store.kv_get("heal_rules") or {}
+    for k in PAGE:
+        if k in values:
+            saved[k] = clamp(k, values[k], cfg[k])
+    store.kv_set("heal_rules", saved)
+    return effective()
+
+
 def effective():
     cfg = base()
     saved = store.kv_get("heal_rules") or {}
