@@ -182,6 +182,11 @@ def sync():
         except Exception as e:
             store.log(f"inbox: DNS checks failed: {e}", "warn")
         snapshot()
+        try:                                 # self-healing's own nightly counters: the 14-day window needs them early
+            from .heal import state as heal_state
+            heal_state.save_snapshot(senders)
+        except Exception as e:
+            store.log(f"self-heal: snapshot failed: {e}", "warn")
         store.kv_set("inbox_sync", {"at": store.iso(), "senders": len(rows), "error": None})
         alerts.clear("inbox:sync")
         check()
@@ -426,9 +431,21 @@ def loop():
                 if sync():
                     from . import rotation          # after every good sync: plan (dry) or do (live) any needed swaps
                     rotation.run_cycle()
+                    _heal_rank()
         except Exception:
             store.log("inbox loop crashed: " + traceback.format_exc()[-400:], "error")
         time.sleep(600)
+
+
+def _heal_rank():
+    """Once a day, rank the domains (reads only) and keep the result for /api/heal/rank. Never raises."""
+    try:
+        from .heal import bison, rank, rules, state
+        if (state.read("rank.json") or {}).get("date") == state.today().isoformat():
+            return
+        state.write("rank.json", rank.run(bison, rules.effective()))
+    except Exception as e:
+        store.log(f"self-heal: ranking failed: {str(e)[:300]}", "warn")
 
 
 def start():

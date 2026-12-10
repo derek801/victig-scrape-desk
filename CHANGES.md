@@ -27,6 +27,7 @@ Rules that came from a person and still hold. Change one only when its owner say
 
 Newest first. One line per change: date, PR, who asked, what changed and why.
 
+- 2026-12-10 · Max · Self-healing rebuild, phase 1 (read-only): nightly per-sender snapshots and a peer-compared ranking of domains (`python heal.py rank`, `/api/heal/rank`). Retired domains will still go to the Backup Pool (Max, 2026-12-10). The old rotation was switched to dry run while this is built.
 - 2026-12-07 · Max · Accounts table shows "Last searched" next to "Next slice" (the next county was read as today's). A run PhantomBuster kills for memory now says so and alerts until a run succeeds.
 - 2026-12-07 · Max · Each account's phantom now writes a new results file every month (`<account>-YYYY-MM`), and an alert says so if PhantomBuster ignores the name. Why: Blake's run was killed for memory while saving to an ever-growing file. Also: a hand run that died before saving no longer marks its counties scraped.
 - 2026-12-04 · #51 · Max · `/api/check` now also returns `checks`: four named lines (Scrape Desk running, LinkedIn scraping accounts connected, Clay tables under 80% full, Domain rotation working), each ok or with its problems, for the Make daily check to print one ✅/🔴 line each. The Inbox sync age is left out; existing fields are unchanged. Why: the daily check could not see the desk.
