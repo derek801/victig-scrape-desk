@@ -1,0 +1,14 @@
+{
+  "timezone": "America/Denver",
+  "clients": {"victig": {"name": "VICTIG", "forwarding_domain": "victig.com", "warmup_limit": 5}},
+  "domains_per_cycle": 2,
+  "window_days": 30, "min_window_days": 14,
+  "min_sends": 300, "min_domain_age_days": 45, "min_days_sending": 30, "min_expected_replies": 10,
+  "compare": "peers", "peer_overlap": 0.5, "min_peers": 3,
+  "max_park_share": 0.15,
+  "park_day": 10, "warm_days": 21, "rest_days": 30, "cancel_after_rest": true,
+  "auto_order": false, "max_orders_per_month": 3,
+  "history_days": 120,
+  "replacement_tag_fmt": "SelfHeal {client} {cycle}",
+  "parked_tag_fmt": "SelfHeal parked {cycle}"
+}

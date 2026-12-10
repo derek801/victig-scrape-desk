@@ -22,6 +22,7 @@ from . import alerts, config, health, store
 SYNC_EVERY_S = 6 * 3600
 MAX_CRIT_ALERTS = 5          # more critical domains than this at once = one summary, not one message each
 _running = threading.Lock()
+_heal_tried = 0.0
 
 
 # ---- canceled domains ----------------------------------------------------------------------------
@@ -182,6 +183,11 @@ def sync():
         except Exception as e:
             store.log(f"inbox: DNS checks failed: {e}", "warn")
         snapshot()
+        try:                                 # self-healing's own nightly counters: the 14-day window needs them early
+            from .heal import state as heal_state
+            heal_state.save_snapshot(senders)
+        except Exception as e:
+            store.log(f"self-heal: snapshot failed: {e}", "warn")
         store.kv_set("inbox_sync", {"at": store.iso(), "senders": len(rows), "error": None})
         alerts.clear("inbox:sync")
         check()
@@ -426,9 +432,26 @@ def loop():
                 if sync():
                     from . import rotation          # after every good sync: plan (dry) or do (live) any needed swaps
                     rotation.run_cycle()
+            _heal_rank()               # not tied to the sync, so a fresh deploy ranks (and snapshots) within minutes
         except Exception:
             store.log("inbox loop crashed: " + traceback.format_exc()[-400:], "error")
         time.sleep(600)
+
+
+def _heal_rank():
+    """Once a day, snapshot every sender and rank the domains (reads only), kept for /api/heal/rank. A failure is
+    retried after an hour. Never raises."""
+    global _heal_tried
+    try:
+        from .heal import bison, rank, rules, state
+        if (state.read("rank.json") or {}).get("date") == state.today().isoformat() or time.time() - _heal_tried < 3600:
+            return
+        _heal_tried = time.time()
+        senders = bison.senders()
+        state.save_snapshot(senders)
+        state.write("rank.json", rank.run(bison, rules.effective(), senders))
+    except Exception as e:
+        store.log(f"self-heal: ranking failed: {str(e)[:300]}", "warn")
 
 
 def start():

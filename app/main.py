@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
+from .heal import state as heal_state
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -378,6 +379,13 @@ def inbox_trend(request: Request, days: int = 30):
 def rotation_state(request: Request):
     need_user(request)
     return {**rotation.bench_status(), "log": rotation.recent_log(), "heartbeat": rotation.heartbeat()}
+
+
+@app.get("/api/heal/rank")
+def heal_rank(request: Request):
+    """The latest self-healing ranking (read-only; made once a day after the inbox sync)."""
+    need_user(request)
+    return heal_state.read("rank.json") or {"date": None, "domains": []}
 
 
 @app.get("/api/bench/order/preview")
