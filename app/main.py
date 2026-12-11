@@ -6,6 +6,7 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 import urllib.parse
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -16,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
-from .heal import rules as heal_rules, state as heal_state
+from .heal import cycle as heal_cycle, rules as heal_rules, state as heal_state
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -406,6 +407,40 @@ def heal_data(request: Request):
     return {**(heal_state.read("data.json") or {"date": None, "rows": []}),
             "today": heal_state.today().isoformat(),
             "rules": {"effective": {k: cfg[k] for k in heal_rules.PAGE}, "limits": heal_rules.LIMITS}}
+
+
+_plan_run = {"running": False, "error": None}
+
+
+def _run_plan():
+    from .heal import bison
+    try:
+        heal_cycle.plan(bison, heal_rules.effective())
+        _plan_run["error"] = None
+    except Exception as e:
+        store.log(f"self-heal: dry run failed: {str(e)[:300]}", "warn")
+        _plan_run["error"] = "The dry run could not read Bison. Try again in a few minutes."
+    finally:
+        _plan_run["running"] = False
+
+
+@app.get("/api/heal/plan")
+def heal_plan(request: Request):
+    need_user(request)
+    return {**(heal_state.read("plan.json") or {"entries": []}), **_plan_run}
+
+
+@app.post("/api/heal/plan/run")
+def heal_plan_run(request: Request):
+    """Start a dry run (reads Bison, changes nothing there). It takes a minute or two, so it runs in the background."""
+    need_write(request)
+    if not config.BISON_KEY_VICTIG:
+        raise HTTPException(400, "No Bison key is set.")
+    if _plan_run["running"]:
+        return {**_plan_run}
+    _plan_run.update(running=True, error=None)
+    threading.Thread(target=_run_plan, daemon=True, name="heal-plan").start()
+    return {**_plan_run}
 
 
 @app.get("/api/heal/domain/{domain}")

@@ -158,6 +158,8 @@ def run(source, cfg, senders=None):
     ranked = score(rows, cfg, today, first_send, held=held_domains(ledger))
     state.write("first_send.json", known)
     picked, skipped = pick(ranked, cfg, sum(len(e.get("sender_ids") or []) for e in live))
+    next_rows = [{k: r[k] for k in ("domain", "sent", "rep", "reply_rate", "peers", "peer_rate", "z", "inboxes", "ids")}
+                 for r in picked]
     for r in ranked:
         r["camps"] = sorted(r["camps"])
         r.pop("tags", None)
@@ -166,6 +168,7 @@ def run(source, cfg, senders=None):
             "basis": f"since {base_day}" if base_day else
                      f"lifetime counts (no snapshot {cfg['min_window_days']}+ days old yet)",
             "senders_total": len(senders), "ranked_inboxes": sum(r["inboxes"] for r in ranked),
-            "domains": ranked, "next_park": [r["domain"] for r in picked], "skipped_for_cap": skipped,
+            "domains": ranked, "next_park": [r["domain"] for r in picked], "next_rows": next_rows,
+            "skipped_for_cap": skipped,
             "not_connected": broken, "campaigns": {str(i): c.get("name") for i, c in camps.items()},
             "errors": errors}
