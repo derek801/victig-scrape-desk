@@ -5,6 +5,7 @@ import datetime as dt
 from .. import store
 from . import rank, state
 
+MIN_WEEK_SENDS = 500        # a 7-day window with fewer sends than this is noise (Sept 9: 8 sends, 14% "reply rate")
 SERIES = ("Sent", "Replied", "Interested", "Bounced")
 
 
@@ -39,7 +40,7 @@ def history(source, today, days):
             continue
         week = [(day - dt.timedelta(days=k)).isoformat() for k in range(7)]
         s, r = sum(sent.get(d, 0) for d in week), sum(replied.get(d, 0) for d in week)
-        if s:
+        if s >= MIN_WEEK_SENDS:
             out.append({"date": day.isoformat(), "sends": s, "replies": r, "rate": r / s})
     return out
 

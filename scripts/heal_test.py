@@ -119,6 +119,7 @@ check(next(r for r in data["rows"] if r["domain"] == gone)["held"] == rank.RETIR
       "a domain the old rotation retired is never picked")
 t = state.read("timelines.json")[data["rows"][0]["domain"]]
 check(len(t["sent"]) == len(t["wscore"]) > 5 and t["totals"]["sent"] > 0, "each domain has weekly history and totals")
+check(all(h["sends"] >= export.MIN_WEEK_SENDS for h in data["history"]), "tiny 7-day windows are left off the trend")
 check(data["history"][-1]["date"] <= data["date"] and all(dt.date.fromisoformat(h["date"]).weekday() < 5
                                                            for h in data["history"]), "the trend is weekdays only")
 saved = rules.save({"min_sends": 10 ** 9, "auto_order": True, "max_orders_per_month": 12})
