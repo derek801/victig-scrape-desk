@@ -143,4 +143,40 @@ if shutil.which("node"):
               f"the page's ranking matches rank.py ({override or 'default rules'})")
 else:
     print("SKIP the page's ranking check (node is not installed)")
+
+# ---- the dry-run cycle ----
+from app.heal import cycle                            # noqa: E402
+
+for p in list(state.root().glob("*.json")):
+    if p.name != "warmup.json":
+        p.unlink()
+store.kv_set("heal_rules", {})
+store.kv_set("domain_lifecycle", {})
+state.save_snapshot(fleet.senders())
+cfg = {**rules.effective(), "min_days_sending": 0, "max_park_share": 0.35}
+real = {"domain": "kept.com", "status": "parked", "cycle": "2020-01", "sender_ids": []}
+state.write("ledger.json", [real, {"domain": "old.com", "status": "dry-run", "cycle": cycle.cycle_name(state.today())}])
+p1 = cycle.plan(fleet, cfg, fleet.senders())
+ranked = rank.run(fleet, cfg, fleet.senders())
+check([e["domain"] for e in p1["entries"]] == ranked["next_park"] and len(p1["entries"]) == cfg["domains_per_cycle"],
+      "the dry run picks exactly what the ranking says is next")
+e0 = p1["entries"][0]
+check(e0["inboxes"] == len(e0["sender_ids"]) == e0["replacement"]["inboxes"], "the replacement has as many inboxes as the parked domain")
+check({n["first_name"] for n in e0["sender_names"]} == {"Dana", "Sam"} and e0["daily_limit"] in (8, 9, 10),
+      "owner names and the median daily limit are copied")
+check(e0["replacement"]["tag"] == "SelfHeal VICTIG " + cycle.cycle_name(state.today()), "the replacement tag is named for the cycle")
+check(all(c["status"] != "completed" for e in p1["entries"] for c in e["leaves"]), "completed campaigns are not listed")
+weak = next(e for e in p1["entries"] if e["domain"] == fleet.weakest)
+check(any(c["id"] == 4 and c["senders_left"] == 0 for c in weak["leaves"]) and any("no inboxes" in w for w in p1["warnings"]),
+      "a campaign that parking would empty is flagged")
+check(any(c["pauses"] for c in weak["leaves"]) and any(not c["pauses"] for c in weak["leaves"]),
+      "running campaigns are paused and paused ones are not")
+led = state.read("ledger.json")
+check(real in led and not any(e["domain"] == "old.com" for e in led), "a rerun replaces old dry-run entries and leaves real ones alone")
+p2 = cycle.plan(fleet, cfg, fleet.senders())
+check(len([e for e in state.read("ledger.json") if e["status"] == "dry-run"]) == len(p2["entries"]), "running it twice does not duplicate entries")
+check("Nothing was changed" in cycle.report_text(p2) and (state.root() / "reports").glob("cycle-*.md"), "a report is written")
+check(any("already ran" in w for w in cycle.plan(fleet, cfg, fleet.senders())["warnings"]) is False, "an old real cycle does not block this month's dry run")
+state.write("ledger.json", [{**real, "cycle": cycle.cycle_name(state.today())}])
+check(any("already ran" in w for w in cycle.plan(fleet, cfg, fleet.senders())["warnings"]), "a real cycle this month is mentioned")
 print("all checks passed")

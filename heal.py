@@ -1,17 +1,19 @@
-"""Self-healing domains, command line. Read-only so far: `snapshot`, `rank`, `warmup --backfill` and `export`.
+"""Self-healing domains, command line. Read-only so far: `snapshot`, `rank`, `warmup --backfill`, `export` and `cycle` (a dry run).
 Needs BISON_KEY_VICTIG in the environment or .env.local."""
 import sys
 
 from app import config, store
-from app.heal import bison, export, rank, rules, state
+from app.heal import bison, cycle, export, rank, rules, state
 
 
 def main():
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("snapshot", "rank", "warmup", "export"):
-        sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export")
+    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle"):
+        sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export | cycle")
+    if "--apply" in sys.argv:
+        sys.exit("--apply is not built yet: a real park needs a person's OK first.")
     if not config.BISON_KEY_VICTIG:
         sys.exit("BISON_KEY_VICTIG is not set")
     store.init()
@@ -19,6 +21,10 @@ def main():
     state.save_snapshot(senders)
     print(f"snapshot saved: {len(senders)} senders (matches Bison's total)")
     if cmd == "snapshot":
+        return
+    if cmd == "cycle":
+        p = cycle.plan(bison, rules.effective(), senders)
+        print(cycle.report_text(p))
         return
     if cmd in ("warmup", "export"):
         # export backfills any missing warm-up week on its way, so both do the same work

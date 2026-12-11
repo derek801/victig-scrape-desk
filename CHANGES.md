@@ -27,6 +27,7 @@ Rules that came from a person and still hold. Change one only when its owner say
 
 Newest first. One line per change: date, PR, who asked, what changed and why.
 
+- 2026-12-11 · Max · Self-healing rebuild, phase 3 (dry run only): `python heal.py cycle` and a "Check what a park would do" button on Inbox Health list the domains a park would pick, the campaigns they leave, any campaign that would be left empty, and what the replacements need. Writes only the desk's own ledger, plan and report files; changes nothing in Bison or at Hypertide. `--apply` is refused until a person approves a first real park.
 - 2026-12-11 · Max · Inbox Health trend leaves out 7-day windows under 500 sends (a September window of 8 sends drew a 14% spike).
 - 2026-12-10 · Max · Self-healing rebuild, phase 2 (read-only): nightly export with warm-up history, and a new Inbox Health page (next-park preview, reply-rate trend, domains weakest first, rotations, editable picking rules, per-domain history). The health-score table is gone; the old bench rotation stays folded at the bottom. Domains the old rotation retired are never picked.
 - 2026-12-10 · Max · Self-healing rebuild, phase 1 (read-only): nightly per-sender snapshots and a peer-compared ranking of domains (`python heal.py rank`, `/api/heal/rank`). Retired domains will still go to the Backup Pool (Max, 2026-12-10). The old rotation was switched to dry run while this is built.

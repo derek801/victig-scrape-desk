@@ -29,7 +29,7 @@ function renderHeal(){
   $("healCleanup").textContent=nc.length?`To clean up in Bison: ${nc.map(([k,n])=>`${k} has ${n} disconnected inbox${n>1?"es":""} in active campaigns`).join("; ")}.`:"";
   if(!d.date)return;
   const run=healRanked(healRules());
-  drawWorkspace(run);drawTrend();drawDomains(run);drawLog();
+  drawWorkspace(run);drawTrend();drawDomains(run);drawLog();loadPlan();
   // never redraw the form under someone's cursor
   if(healDraft||$("healRules").contains(document.activeElement))drawPreview();else drawRules();
 }
@@ -295,3 +295,30 @@ document.addEventListener("click",e=>{
 document.addEventListener("change",e=>{const k=e.target.dataset&&e.target.dataset.rule;if(k){ruleChanged(e.target);e.target.value=String(shown(k,(healDraft||healRules())[k]))}});
 addEventListener("beforeunload",e=>{if(healDraft)e.preventDefault()});
 addEventListener("resize",()=>{clearTimeout(window._hr);window._hr=setTimeout(()=>{if(healData&&healData.date&&!$("inboxMain").hidden)drawTrend()},200)});
+
+// ---- the dry run: what a park would do (reads Bison, changes nothing) ----
+let planTimer=null;
+async function loadPlan(){
+  let p;try{const r=await fetch("/api/heal/plan");if(!r.ok)return;p=await r.json()}catch(e){return}
+  drawPlan(p);
+  if(p.running&&!planTimer)planTimer=setInterval(loadPlan,5000);
+  if(!p.running&&planTimer){clearInterval(planTimer);planTimer=null}
+}
+async function runPlan(){
+  $("healPlanBtn").disabled=true;$("healPlanNote").textContent="Reading Bison. This takes a minute or two.";
+  try{await api("/api/heal/plan/run",{})}catch(e){$("healPlanBtn").disabled=false;return}
+  loadPlan();
+}
+function drawPlan(p){
+  $("healPlanBtn").disabled=!!p.running;
+  if(p.running)$("healPlanNote").textContent="Reading Bison. This takes a minute or two.";
+  else if(p.error)$("healPlanNote").textContent=p.error;
+  else $("healPlanNote").textContent=p.at?`Last checked ${ago(p.at)}. Nothing was changed in Bison or at the provider.`:"Reads Bison and takes a minute or two. Changes nothing.";
+  if(!p.at){$("healPlan").innerHTML="";return}
+  const names=e=>e.sender_names.map(n=>`${n.first_name} ${n.last_name}`.trim()).join(", ")||"the same names";
+  $("healPlan").innerHTML=(p.entries.length?"":`<p class="muted">No domain would be parked.</p>`)+p.entries.map(e=>`<div class="entry"><h3>Would park <button class="link" data-domain="${esc(e.domain)}">${esc(e.domain)}</button></h3>
+    <div class="small">${pct(e.reply_rate)} against ${pct(e.peer_reply_rate)} for ${e.peers} similar domains (${fmt(e.replies)} replies from ${fmt(e.sends)} sends), score ${e.score.toFixed(2)}. ${e.inboxes} inboxes, daily limit ${e.daily_limit==null?"unknown":e.daily_limit}.</div>
+    <ul class="small">${e.leaves.map(c=>`<li>Leaves <b>${esc(c.name||"campaign "+c.id)}</b> (${esc(c.status)}, ${c.inboxes} inboxes; ${c.pauses?"paused for about a minute, then resumed":"not running, no pause needed"}). ${fmt(c.senders_left)} inboxes remain.</li>`).join("")||"<li>Not in any open campaign.</li>"}
+    <li>Replacement to order: 1 domain with ${e.replacement.inboxes} inboxes named ${esc(names(e))}, warm-up limit ${e.replacement.warmup_limit}, forwarding to ${esc(e.replacement.forwarding_domain)}, tagged <code>${esc(e.replacement.tag)}</code>. Ordering is off, so a person buys it.</li></ul></div>`).join("")+
+    (p.warnings.length?`<ul class="small warn">${p.warnings.map(w=>`<li>${esc(w)}</li>`).join("")}</ul>`:"");
+}

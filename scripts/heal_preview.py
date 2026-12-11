@@ -10,7 +10,7 @@ if not os.environ.get("DATA_DIR"):
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app import store                       # noqa: E402
-from app.heal import export, rules, state   # noqa: E402
+from app.heal import cycle, export, rules, state   # noqa: E402
 from scripts.heal_fake import Fake          # noqa: E402
 
 store.init()
@@ -28,3 +28,4 @@ if "rotations" in sys.argv:
 state.save_snapshot(fake.senders())
 d = export.run(fake, rules.effective(), fake.senders())
 print(len(d["rows"]), "domains,", len(d["history"]), "trend days,", len(d["errors"]), "errors")
+cycle.plan(fake, {**rules.effective(), "min_days_sending": 0}, fake.senders())
