@@ -161,7 +161,7 @@ def run(source, cfg, senders):
     state.write("timelines.json", {d: {**timelines.get(d, {}), "totals": totals[d]} for d in totals})
     data = {"date": today.isoformat(), "updated_at": store.iso(), "basis": result["basis"],
             "window_from": result["window_from"], "rows": rows, "others": others, "d10_days": ten,
-            "history": trend, "rotations": [{k: v for k, v in e.items() if k not in ("sender_ids", "campaigns")}
+            "history": trend, "rotations": [{k: v for k, v in e.items() if k not in ("sender_ids", "all_sender_ids", "campaigns", "leaves")}
                                             for e in ledger if e.get("status") != "dry-run"],
             "campaigns": result["campaigns"], "not_connected": result["not_connected"], "errors": errors}
     for e in errors:

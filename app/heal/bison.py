@@ -1,4 +1,5 @@
-"""Read-only Bison calls for self-healing. Writes (pause, remove, attach, tag) arrive in later phases."""
+"""Bison calls for self-healing. Everything above `send` only reads; the writes (pause, resume, remove, attach, tag) are
+used only by park.py, which runs after a person has confirmed one named domain."""
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -82,3 +83,79 @@ def fleet_stats(start, end):
 
 def warmup(start, end):
     return paged("/warmup/sender-emails", {"start_date": start, "end_date": end}, threads=4)
+
+
+# ---- writes ----------------------------------------------------------------------------------------------
+
+def send(method, path, body=None, fallbacks=()):
+    """A write. Retries 429 and 5xx. Bison's own docs disagree about some methods (DELETE in the text, POST in the
+    examples), so `fallbacks` are tried, in order, when a method is answered 404 or 405. Never retries other errors."""
+    url = config.BISON_URL.rstrip("/") + "/api" + path
+    h = {"Authorization": "Bearer " + config.BISON_KEY_VICTIG, "Accept": "application/json"}
+    for m in (method,) + tuple(fallbacks):
+        for attempt in range(5):
+            r = requests.request(m, url, json=body, headers=h, timeout=60)
+            if r.status_code == 429 or r.status_code >= 500:
+                time.sleep(5 * (attempt + 1))
+                continue
+            break
+        if r.status_code not in (404, 405):
+            break
+    if r.status_code >= 300:
+        raise RuntimeError(f"Bison refused {method} {path}: {r.status_code} {r.text[:160]}")
+    try:
+        return r.json()
+    except ValueError:
+        return {}
+
+
+def campaign_status(cid):
+    return str((get(f"/campaigns/{cid}").get("data") or {}).get("status") or "").lower()
+
+
+def pause(cid):
+    send("PATCH", f"/campaigns/{cid}/pause", fallbacks=("POST",))
+
+
+def resume(cid):
+    send("PATCH", f"/campaigns/{cid}/resume", fallbacks=("POST",))
+
+
+def remove_senders(cid, ids):
+    send("DELETE", f"/campaigns/{cid}/remove-sender-emails", {"sender_email_ids": list(ids)}, fallbacks=("POST",))
+
+
+def attach_senders(cid, ids):
+    ids = list(ids)
+    for i in range(0, len(ids), 100):
+        send("POST", f"/campaigns/{cid}/attach-sender-emails", {"sender_email_ids": ids[i:i + 100]})
+
+
+def sender_open_campaigns(sender_id):
+    """Ids of the campaigns this sender is in that are not completed or archived."""
+    out, page = set(), 1
+    while True:
+        j = get(f"/sender-emails/{sender_id}/campaigns", {"page": page})
+        out |= {c["id"] for c in j["data"] if str(c.get("status")).lower() not in ("completed", "archived")}
+        if page >= (j.get("meta") or {}).get("last_page", 1):
+            return out
+        page += 1
+
+
+def tag_id(name):
+    """The id of the tag with this name, creating it when it does not exist."""
+    for t in paged("/tags", threads=2):
+        if t.get("name") == name:
+            return t["id"]
+    return send("POST", "/tags", {"name": name})["data"]["id"]
+
+
+def attach_tag(tid, sender_ids):
+    ids = list(sender_ids)
+    for i in range(0, len(ids), 100):
+        send("POST", "/tags/attach-to-sender-emails", {"tag_ids": [tid], "sender_email_ids": ids[i:i + 100],
+                                                         "skip_webhooks": True})
+
+
+def tagged_ids(tid):
+    return {r["id"] for r in paged("/sender-emails", {"tag_ids[]": tid})}

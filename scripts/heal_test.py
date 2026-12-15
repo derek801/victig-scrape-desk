@@ -179,4 +179,89 @@ check("Nothing was changed" in cycle.report_text(p2) and (state.root() / "report
 check(any("already ran" in w for w in cycle.plan(fleet, cfg, fleet.senders())["warnings"]) is False, "an old real cycle does not block this month's dry run")
 state.write("ledger.json", [{**real, "cycle": cycle.cycle_name(state.today())}])
 check(any("already ran" in w for w in cycle.plan(fleet, cfg, fleet.senders())["warnings"]), "a real cycle this month is mentioned")
+
+# ---- parking one domain (phase 4) ----
+from app.heal import park                              # noqa: E402
+from scripts.heal_fake import Writable                         # noqa: E402
+
+nop = lambda s: None                                   # the tests do not wait
+
+
+def fresh(**k):
+    state.write("ledger.json", [])
+    return Writable(**k)
+
+
+bf = fresh()
+state.save_snapshot(bf.senders())
+picks = rank.run(bf, cfg, bf.senders())["next_park"]
+other = next(d for d in picks if d != bf.weakest)
+try:
+    park.park(bf, cfg, "not-a-pick.com", sleep=nop)
+    check(False, "an unknown domain is refused")
+except park.Refused:
+    check(bf.calls == [], "a domain that is not a pick is refused and nothing is written to Bison")
+if bf.weakest in picks:
+    try:
+        park.park(bf, cfg, bf.weakest, sleep=nop)
+        check(False, "parking that would empty a campaign is refused")
+    except park.Refused as e:
+        check("no inboxes" in str(e) and bf.calls == [], "parking that would empty a campaign is refused before any write")
+
+seen = {}
+orig_pause = bf.pause
+def spy_pause(cid):
+    seen.setdefault("ledger_first", [e for e in state.read("ledger.json") if e["domain"] == other and e["status"] == "parked"])
+    orig_pause(cid)
+bf.pause = spy_pause
+mine = {s["id"] for s in bf.senders() if s["email"].endswith("@" + other)}
+before = {c: set(m) for c, m in bf.members.items()}
+e = park.park(bf, cfg, other, sleep=nop)
+check(seen.get("ledger_first"), "the ledger entry is written before the first change in Bison")
+check(not e["problems"] and not e["incomplete"], "a clean park reports no problems")
+check(all(not (bf.sender_open_campaigns(i)) for i in mine), "no inbox of the parked domain is left in an open campaign")
+check(bf.status[1] == "active" and bf.status[2] == "active", "running campaigns are resumed afterwards")
+others_ok = all(bf.members[c] - mine == before[c] - mine for c in bf.members)
+check(others_ok, "only the parked domain's inboxes came out")
+kinds = [c[0] for c in bf.calls]
+check(kinds.index("pause") < kinds.index("remove") < kinds.index("resume") and "attach" not in kinds,
+      "it pauses, removes, then resumes, and attaches nothing")
+check(tuple(sorted(mine)) in [tuple(sorted(c[2])) for c in bf.calls if c[0] == "remove"], "all of the domain's inboxes go in one removal call")
+check(any(c[0] == "tag" and c[1].startswith("SelfHeal parked ") for c in bf.calls) and bf.tagged_ids(1) == mine, "the parked tag is applied to every inbox")
+check(not any("warm" in str(c) for c in bf.calls), "warm-up is not touched")
+led = [x for x in state.read("ledger.json") if x["domain"] == other]
+check(len(led) == 1 and led[0]["status"] == "parked" and led[0]["parked_at"] and led[0]["actions"], "the ledger holds one parked entry with its action log")
+try:
+    park.park(bf, cfg, picks[-1], sleep=nop)
+    check(False, "a second park in the same month is refused")
+except park.Refused as r:
+    check("already ran" in str(r), "a second park in the same month is refused")
+
+# slow Bison: the removal does not land in time -> reported, campaign still resumed, repark finishes it
+slow = fresh(lag=10 ** 9)
+state.save_snapshot(slow.senders())
+sp = next(d for d in rank.run(slow, cfg, slow.senders())["next_park"] if d != slow.weakest)
+e = park.park(slow, cfg, sp, sleep=nop)
+check(e["incomplete"] and any("repark" in p for p in e["problems"]), "a removal that never lands is reported as a problem")
+check(slow.status[1] == "active" and slow.status[2] == "active", "campaigns are resumed even when the removal did not land")
+slow.lag = 0
+slow.pending = [[0, c, i] for _, c, i in slow.pending]
+res = park.repark(slow, sleep=nop)
+check(res.get(sp) == [] and not state.read("ledger.json")[0]["incomplete"], "repark finishes the job")
+
+# a resume that fails is called out in capitals
+bad = fresh(fail_resume=(1,))
+state.save_snapshot(bad.senders())
+bp = next(d for d in rank.run(bad, cfg, bad.senders())["next_park"] if d != bad.weakest)
+e = park.park(bad, cfg, bp, sleep=nop)
+check(any("RESUME CAMPAIGN" in p and "BY HAND" in p for p in e["problems"]), "a failed resume says to resume it by hand")
+
+# undo puts the inboxes back
+u = fresh()
+state.save_snapshot(u.senders())
+up = next(d for d in rank.run(u, cfg, u.senders())["next_park"] if d != u.weakest)
+park.park(u, cfg, up, sleep=nop)
+umine = {s["id"] for s in u.senders() if s["email"].endswith("@" + up)}
+park.undo(u, up)
+check(umine <= u.members[1] and state.read("ledger.json")[0]["status"] == "undone", "undo re-attaches the inboxes and marks the entry")
 print("all checks passed")
