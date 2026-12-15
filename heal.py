@@ -3,19 +3,19 @@ Needs BISON_KEY_VICTIG in the environment or .env.local."""
 import sys
 
 from app import config, store
-from app.heal import bison, cycle, export, park, rank, rules, state
+from app.heal import bison, cycle, export, park, provider, rank, replace, rules, state
 
 
 def main():
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle", "repark", "undo"):
+    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle", "repark", "undo", "check", "order"):
         sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export | cycle [--apply --domain X [--force]] "
-                 "| repark | undo X")
+                 "| repark | undo X | check [--apply] | order --domain X   (order is a dry run only)")
     apply = "--apply" in sys.argv
     domain = sys.argv[sys.argv.index("--domain") + 1] if "--domain" in sys.argv else None
-    if apply and not (cmd == "cycle" and domain):
+    if apply and not (cmd == "check" or (cmd == "cycle" and domain)):
         sys.exit("--apply parks ONE named domain: python heal.py cycle --apply --domain example.com")
     if not config.BISON_KEY_VICTIG:
         sys.exit("BISON_KEY_VICTIG is not set")
@@ -24,6 +24,26 @@ def main():
     state.save_snapshot(senders)
     print(f"snapshot saved: {len(senders)} senders (matches Bison's total)")
     if cmd == "snapshot":
+        return
+    if cmd == "check":
+        cfg = rules.effective()
+        for r in replace.check(bison, cfg, senders, apply=apply):
+            print("\n".join(r["lines"]))
+        for r in replace.rest_plan(bison, cfg, senders):
+            print(f"{r['domain']}: {r['action']}")
+        print("(swap-in and cancelling are not switched on: this only reports" + ("; ledger updated)" if apply else ")"))
+        return
+    if cmd == "order":
+        entry = next((e for e in state.read("ledger.json", []) if e["domain"] == domain and e.get("replacement")), None)
+        if not entry:
+            sys.exit("no ledger entry for that domain: run `cycle` first")
+        print(provider.manual_request(entry) if provider.mode() == "manual" else "")
+        if provider.mode() == "hypertide":
+            o = provider.validate_order(entry)
+            print(f"dry run: {'OK' if o['ok'] else 'NOT OK'} for {o['domain']} (HTTP {o['http']}) {o['message']}")
+            print(f"inboxes it would give: {o['inboxes_given']}; parked: {o['inboxes_wanted']}")
+            for w in o["warnings"]:
+                print("WARNING " + w)
         return
     if cmd == "repark":
         for d, problems in park.repark(bison).items():

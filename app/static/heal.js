@@ -322,6 +322,7 @@ function drawPlan(p){
     <div class="small">${pct(e.reply_rate)} against ${pct(e.peer_reply_rate)} for ${e.peers} similar domains (${fmt(e.replies)} replies from ${fmt(e.sends)} sends), score ${e.score.toFixed(2)}. ${e.inboxes} inboxes, daily limit ${e.daily_limit==null?"unknown":e.daily_limit}.</div>
     <ul class="small">${e.leaves.map(c=>`<li>Leaves <b>${esc(c.name||"campaign "+c.id)}</b> (${esc(c.status)}, ${c.inboxes} inboxes; ${c.pauses?"paused for about a minute, then resumed":"not running, no pause needed"}). ${fmt(c.senders_left)} inboxes remain.</li>`).join("")||"<li>Not in any open campaign.</li>"}
     <li class="plan-go"><button class="danger" data-park="${esc(e.domain)}">Park this domain…</button> <span class="muted">Takes its inboxes out of the campaigns above, tags them and keeps warm-up on. Best done at night.</span></li>
+    <li class="plan-go"><button data-ordercheck="${esc(e.domain)}">Check the order with Hypertide (dry run)</button> <span class="muted">Nothing is bought or created.</span></li>
     <li>Replacement to order: 1 domain with ${e.replacement.inboxes} inboxes named ${esc(names(e))}, warm-up limit ${e.replacement.warmup_limit}, forwarding to ${esc(e.replacement.forwarding_domain)}, tagged <code>${esc(e.replacement.tag)}</code>. Ordering is off, so a person buys it.</li></ul></div>`).join("")+
     (p.warnings.length?`<ul class="small warn">${p.warnings.map(w=>`<li>${esc(w)}</li>`).join("")}</ul>`:"");
 }
@@ -350,3 +351,18 @@ async function pollPark(){
     `<ul>${p.actions.map(a=>`<li>${esc(a.replace(/^\S+ /,""))}</li>`).join("")}</ul>`;
   if(!p.running&&parkTimer){clearInterval(parkTimer);parkTimer=null}
 }
+
+// ---- the replacement order check (Hypertide validates the request; nothing is bought) ----
+document.addEventListener("click",async ev=>{
+  const b=ev.target.closest("[data-ordercheck]");if(!b)return;
+  b.disabled=true;
+  try{await api("/api/heal/order-check",{domain:b.dataset.ordercheck})}catch(e){b.disabled=false;return}
+  const t=setInterval(async()=>{
+    const r=await fetch("/api/heal/order-check");if(!r.ok)return;const o=await r.json();
+    if(o.running)return;clearInterval(t);b.disabled=false;
+    openDialog("Replacement order check",`<p><b>${o.ok?"Hypertide accepted the order as valid.":"Not valid, or not sent."}</b> Nothing was bought or created.</p>
+      <p class="small">${esc(o.domain?"Name tried: "+o.domain+". ":"")}${esc(o.message||"")}</p>
+      <p class="small">Inboxes: the order would give ${o.inboxes_given}; ${o.inboxes_wanted} were parked.</p>
+      ${(o.warnings||[]).map(w=>`<p class="warn small">${esc(w)}</p>`).join("")}`);
+  },3000);
+});

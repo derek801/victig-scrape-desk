@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
-from .heal import cycle as heal_cycle, park as heal_park, rules as heal_rules, state as heal_state
+from .heal import cycle as heal_cycle, park as heal_park, provider as heal_provider, rules as heal_rules, state as heal_state
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -482,6 +482,40 @@ def heal_park_run(request: Request, body: dict = Body(...)):
     _park_run.update(running=True, domain=domain, error=None)
     threading.Thread(target=_run_park, args=(domain,), daemon=True, name="heal-park").start()
     return {**_park_run}
+
+
+_order_run = {"running": False}
+
+
+def _run_order_check(domain):
+    try:
+        entry = next((e for e in heal_state.read("ledger.json", []) if e["domain"] == domain and e.get("replacement")), None)
+        if entry:
+            heal_provider.validate_order(entry)
+    except Exception as e:
+        store.log(f"self-heal: order check failed: {str(e)[:200]}", "warn")
+    finally:
+        _order_run["running"] = False
+
+
+@app.get("/api/heal/order-check")
+def heal_order_check(request: Request):
+    need_user(request)
+    return {**(heal_state.read("order_check.json") or {}), **_order_run}
+
+
+@app.post("/api/heal/order-check")
+def heal_order_check_run(request: Request, body: dict = Body(...)):
+    """Ask Hypertide to validate the replacement order (its dry-run mode). Nothing is bought or created."""
+    need_write(request)
+    domain = str(body.get("domain") or "").strip().lower()
+    if not any(e["domain"] == domain and e.get("replacement") for e in heal_state.read("ledger.json", [])):
+        raise HTTPException(400, "Run the dry run first so that domain has a plan.")
+    if _order_run["running"]:
+        return {**_order_run}
+    _order_run["running"] = True
+    threading.Thread(target=_run_order_check, args=(domain,), daemon=True, name="heal-order").start()
+    return {**_order_run}
 
 
 @app.get("/api/heal/domain/{domain}")
