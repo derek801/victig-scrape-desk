@@ -264,4 +264,200 @@ park.park(u, cfg, up, sleep=nop)
 umine = {s["id"] for s in u.senders() if s["email"].endswith("@" + up)}
 park.undo(u, up)
 check(umine <= u.members[1] and state.read("ledger.json")[0]["status"] == "undone", "undo re-attaches the inboxes and marks the entry")
+
+# ---- replacements: provider dry run, check, swap-in plan, rest plan (phase 5) ----
+from app import config                                  # noqa: E402
+from app.heal import provider, replace                  # noqa: E402
+
+config.BISON_LOGIN_EMAIL, config.BISON_LOGIN_PASSWORD, config.BISON_WORKSPACE = "ops@example.com", "hunter2-secret", "victig"
+config.HYPERTIDE_API_KEY, config.BISON_KEY_VICTIG = "ht-key", "bison-key"
+
+
+class Resp:
+    def __init__(self, code=200, body=None):
+        self.status_code, self._b, self.content = code, body if body is not None else {}, b"x"
+        self.text = str(self._b)
+
+    def json(self):
+        return self._b
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(self.status_code)
+
+
+class Http:
+    """Stands in for Hypertide. Records calls; `leak` makes the dry run create a real pending order."""
+    def __init__(self, leak=False, code=200, message="valid"):
+        self.calls, self.leak, self.code, self.message, self.pending = [], leak, code, message, []
+
+    def __call__(self, method, url, **kw):
+        self.calls.append((method, url, kw))
+        if url.endswith("/orders/pending"):
+            return Resp(200, {"orders": [{"domain": d} for d in self.pending]})
+        if url.endswith("/orders") and method == "POST":
+            if self.leak:
+                self.pending.append(kw["json"]["domains"][0])
+            return Resp(self.code, {"success": self.code < 300, "message": self.message + " hunter2-secret"})
+        raise AssertionError("unexpected call " + url)
+
+
+store.kv_set("heal_rules", {})
+base = fresh()
+state.save_snapshot(base.senders())
+rp = next(d for d in rank.run(base, cfg, base.senders())["next_park"] if d != base.weakest)
+entry = park.park(base, cfg, rp, sleep=nop)
+free = lambda url, timeout=0: Resp(404)
+h = Http()
+o = provider.validate_order(entry, http=h, rdap=free)
+sent = [c for c in h.calls if c[0] == "POST"]
+check(o["ok"] and len(sent) == 1 and sent[0][2]["headers"]["x-dry-run"] == "true", "the order check sends Hypertide's dry-run header")
+check(sent[0][2]["json"]["warmup_setup"]["tags"][0] == entry["replacement"]["tag"] and sent[0][2]["json"]["sending_settings"]["daily_limit"] == entry["daily_limit"]
+      and {u["first_name"] for u in sent[0][2]["json"]["users"]} == {"Dana", "Sam"}, "the order carries the replacement tag, daily limit and owner names")
+check("hunter2-secret" not in json.dumps(o) and "hunter2-secret" not in json.dumps(state.read("order_check.json")), "the Bison password never reaches the result or the saved file")
+check(o["inboxes_given"] == 52 and any("would give 52" in w for w in o["warnings"]) is (entry["inboxes"] != 52), "it says how many inboxes the order would give against how many were parked")
+check(not any(c[1].endswith("/orders/bulk") or "charge" in c[1] for c in h.calls), "nothing is charged and no real order endpoint is used")
+leak = provider.validate_order(entry, http=Http(leak=True), rdap=free)
+check(not leak["ok"] and any("REAL UNPAID ORDER" in w for w in leak["warnings"]), "a dry run that creates a real order is flagged loudly")
+config.BISON_LOGIN_PASSWORD = ""
+h2 = Http()
+g = provider.validate_order(entry, http=h2, rdap=free)
+check(not g["ok"] and g["gaps"] and h2.calls == [], "a missing Bison login stops it before anything is sent")
+config.BISON_LOGIN_PASSWORD = "hunter2-secret"
+check(provider.pick_name(used=set(), rdap=lambda u, timeout=0: Resp(200)) is None, "a name the registry shows as taken is never offered")
+check(provider.pick_name(used=set(), rdap=lambda u, timeout=0: (_ for _ in ()).throw(TimeoutError())) is None, "a registry timeout is not read as available")
+for fn in (provider.place_order, provider.cancel_domain):
+    try:
+        fn(entry)
+        check(False, "real orders and cancels are refused")
+    except provider.NotYet:
+        pass
+check(True, "real orders and cancels are refused")
+
+tag = entry["replacement"]["tag"]
+ledger_now = state.read("ledger.json")
+check(replace.check(base, cfg, base.senders())[0]["lines"][0].count("no inboxes tagged") == 1, "check reports when nothing has arrived")
+
+
+def arrive(n, days_old, bad=0, domain="getvictigarrived.com"):
+    for k in range(n):
+        base.senders_.append({"id": 90000 + k, "email": f"a{k}@{domain}", "name": "Dana Lee", "daily_limit": 5, "tags": [{"name": tag}],
+                              "status": "Not connected" if k < bad else "Connected",
+                              "created_at": (state.today() - dt.timedelta(days=days_old)).isoformat() + "T10:00:00Z",
+                              "emails_sent_count": 0, "unique_replied_count": 0, "interested_leads_count": 0, "bounced_count": 0})
+
+
+want = entry["inboxes"]
+arrive(want, 3)
+r = replace.check(base, cfg, base.senders())[0]
+check("warm-up runs until" in " ".join(r["lines"]) and not r["ready"], "a new replacement is held until 21 days of warm-up")
+base.senders_[:] = [s for s in base.senders_ if s["id"] < 90000]
+arrive(want, 30, bad=2)
+r = replace.check(base, cfg, base.senders())[0]
+check(not r["ready"] and "2 are not Connected" in " ".join(r["lines"]), "a swap is held while any replacement inbox is not Connected")
+base.senders_[:] = [s for s in base.senders_ if s["id"] < 90000]
+arrive(want - 5, 30)
+check("only %d of %d" % (want - 5, want) in " ".join(replace.check(base, cfg, base.senders())[0]["lines"]), "a swap is held while inboxes are still arriving")
+base.senders_[:] = [s for s in base.senders_ if s["id"] < 90000]
+arrive(want, 30)
+r = replace.check(base, cfg, base.senders())[0]
+check(r["ready"] and r["targets"] and all(base.status[c] in ("active", "paused") for c in r["targets"]), "ready replacements target the parked domain's active or paused campaigns")
+before_calls = len(base.calls)
+check(state.read("ledger.json") == ledger_now, "check without apply does not touch the ledger")
+replace.check(base, cfg, base.senders(), apply=True)
+led = next(e for e in state.read("ledger.json") if e["domain"] == rp)
+check(led["replacement"]["status"] == "warming" and led["replacement"]["domain"] == "getvictigarrived.com" and led["replacement"]["inboxes_in_bison"] == want,
+      "check --apply records the arrival in the ledger")
+check(len(base.calls) == before_calls, "check never writes to Bison")
+for cid in list(base.status):
+    if base.status[cid] != "completed":
+        base.status[cid] = "completed"
+r = replace.check(base, cfg, base.senders())
+check(not r or "attach by hand" in " ".join(r[0]["lines"]), "when the parked domain's campaigns have all ended it says to attach by hand")
+base.status.update({1: "active", 2: "active", 3: "queued", 4: "paused"})
+
+led = state.read("ledger.json")
+for e in led:
+    if e["domain"] == rp:
+        e["parked_at"] = (state.today() - dt.timedelta(days=5)).isoformat() + "T01:00:00+00:00"
+state.write("ledger.json", led)
+check("resting until" in replace.rest_plan(base, cfg, base.senders())[0]["action"], "a domain inside its 30-day rest is left alone")
+for e in led:
+    if e["domain"] == rp:
+        e["parked_at"] = (state.today() - dt.timedelta(days=40)).isoformat() + "T01:00:00+00:00"
+state.write("ledger.json", led)
+base.members[1] |= {entry["all_sender_ids"][0]}
+check("BLOCKED" in replace.rest_plan(base, cfg, base.senders())[0]["action"], "it will not cancel while an inbox is still in an open campaign")
+base.members[1] -= {entry["all_sender_ids"][0]}
+check("recoveryPoolRequested" in replace.rest_plan(base, cfg, base.senders())[0]["action"], "after the rest it plans a cancel that asks for the Backup Pool")
+
+# ---- swap-in from the bench ----
+from app.heal import swap                               # noqa: E402
+
+sb = fresh()
+state.save_snapshot(sb.senders())
+sp = next(d for d in rank.run(sb, cfg, sb.senders())["next_park"] if d != sb.weakest)
+pe = park.park(sb, cfg, sp, sleep=nop)
+
+
+def bench_domain(name, n, status="Connected", base_id=95000):
+    ids = []
+    for k in range(n):
+        sid = base_id + len(sb.senders_)
+        sb.senders_.append({"id": sid, "email": f"b{k}@{name}", "name": "Dana Lee", "daily_limit": 5, "tags": [], "status": status,
+                            "created_at": "2026-08-01T10:00:00Z", "emails_sent_count": 0, "unique_replied_count": 0,
+                            "interested_leads_count": 0, "bounced_count": 0})
+        ids.append(sid)
+    return ids
+
+
+ready_ids = bench_domain("getvictigbenchone.com", pe["inboxes"] - 4)       # fewer inboxes than parked: still fine
+bench_domain("getvictigbenchoff.com", 10, status="Not connected")
+busy_ids = bench_domain("getvictigbenchbusy.com", pe["inboxes"])
+sb.members[1] |= set(busy_ids)                                               # already sending somewhere: never offered
+rows = [{"domain": "getvictigbenchone.com", "ready": True, "sender_ids": ready_ids, "warmup": 96},
+        {"domain": "getvictigbenchoff.com", "ready": True, "sender_ids": [s["id"] for s in sb.senders_ if s["email"].endswith("benchoff.com")], "warmup": 99},
+        {"domain": "getvictigbenchbusy.com", "ready": True, "sender_ids": busy_ids, "warmup": 99},
+        {"domain": "getvictignotready.com", "ready": False, "sender_ids": ready_ids, "warmup": 99}]
+calls0 = len(sb.calls)
+dry = swap.swap_in(sb, cfg, sp, rows)
+check(dry["bench"] == "getvictigbenchone.com" and len(sb.calls) == calls0, "a dry run names the ready bench domain and writes nothing")
+check(all(c in dry["targets"] for c in dry["targets"]) and all(sb.status[c] in ("active", "paused", "queued") for c in dry["targets"]),
+      "it targets only the parked domain's active or paused campaigns")
+for bad_rows, why in (([], "no ready bench domain"), (rows[1:3] + rows[3:], "nothing connected or already sending")):
+    try:
+        swap.swap_in(sb, cfg, sp, bad_rows)
+        check(False, "refused: " + why)
+    except swap.Refused as e:
+        check("No bench domain is ready" in str(e), "refused when there is " + why)
+seen = {}
+orig_attach = sb.attach_senders
+def spy_attach(cid, ids):
+    seen.setdefault("ledger_first", [e for e in state.read("ledger.json") if e["domain"] == sp and (e.get("replacement") or {}).get("status") == "swapping"])
+    orig_attach(cid, ids)
+sb.attach_senders = spy_attach
+res = swap.swap_in(sb, cfg, sp, rows, apply=True)
+check(seen.get("ledger_first"), "the ledger is written before the first attach")
+check(not res["problems"] and all(set(ids) <= sb.members[cid] for cid, ids in res["attach"].items()), "the bench inboxes are in every target campaign")
+check(any(c[0] == "attach_tag" for c in sb.calls) and sb.tagged_ids(sb.tags[pe["replacement"]["tag"]]) == set(ready_ids), "the bench inboxes carry the replacement tag")
+check(not any(c[0] in ("pause", "resume", "remove") for c in sb.calls[calls0:]), "swapping in pauses and removes nothing")
+led = next(e for e in state.read("ledger.json") if e["domain"] == sp)
+check(led["replacement"]["status"] == "swapped" and led["replacement"]["source"] == "bench" and led["replacement"]["domain"] == "getvictigbenchone.com",
+      "the ledger records the swap and that it came from the bench")
+check((store.kv_get("domain_lifecycle") or {}).get("getvictigbenchone.com", {}).get("state") == "active", "the old bench list stops offering a swapped-in domain")
+try:
+    swap.swap_in(sb, cfg, sp, rows, apply=True)
+    check(False, "a second swap for the same domain is refused")
+except swap.Refused as e:
+    check("already has its replacement" in str(e), "a second swap for the same domain is refused")
+ended = fresh()
+state.save_snapshot(ended.senders())
+ep = next(d for d in rank.run(ended, cfg, ended.senders())["next_park"] if d != ended.weakest)
+park.park(ended, cfg, ep, sleep=nop)
+ended.status.update({1: "completed", 2: "completed", 3: "completed"})
+try:
+    swap.swap_in(ended, cfg, ep, rows)
+    check(False, "refused when the parked domain's campaigns have ended")
+except swap.Refused as e:
+    check("attach by hand" in str(e), "refused with 'attach by hand' when the parked domain's campaigns have ended")
 print("all checks passed")

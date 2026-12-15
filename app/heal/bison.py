@@ -159,3 +159,11 @@ def attach_tag(tid, sender_ids):
 
 def tagged_ids(tid):
     return {r["id"] for r in paged("/sender-emails", {"tag_ids[]": tid})}
+
+
+def find_tag(name):
+    """Id of the tag with this name, or None. Read-only (tag_id creates a missing tag; this never does)."""
+    for t in paged("/tags", threads=2):
+        if t.get("name") == name:
+            return t["id"]
+    return None

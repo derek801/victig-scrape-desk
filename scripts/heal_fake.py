@@ -142,3 +142,6 @@ class Writable(Fake):
     def tagged_ids(self, tid):
         return set(self.tagged.get(tid, ()))
 
+    def find_tag(self, name):
+        return self.tags.get(name)
+

@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
-from .heal import cycle as heal_cycle, park as heal_park, rules as heal_rules, state as heal_state
+from .heal import cycle as heal_cycle, park as heal_park, provider as heal_provider, rules as heal_rules, state as heal_state, swap as heal_swap
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -482,6 +482,84 @@ def heal_park_run(request: Request, body: dict = Body(...)):
     _park_run.update(running=True, domain=domain, error=None)
     threading.Thread(target=_run_park, args=(domain,), daemon=True, name="heal-park").start()
     return {**_park_run}
+
+
+_order_run = {"running": False}
+
+
+def _run_order_check(domain):
+    try:
+        entry = next((e for e in heal_state.read("ledger.json", []) if e["domain"] == domain and e.get("replacement")), None)
+        if entry:
+            heal_provider.validate_order(entry)
+    except Exception as e:
+        store.log(f"self-heal: order check failed: {str(e)[:200]}", "warn")
+    finally:
+        _order_run["running"] = False
+
+
+@app.get("/api/heal/order-check")
+def heal_order_check(request: Request):
+    need_user(request)
+    return {**(heal_state.read("order_check.json") or {}), **_order_run}
+
+
+@app.post("/api/heal/order-check")
+def heal_order_check_run(request: Request, body: dict = Body(...)):
+    """Ask Hypertide to validate the replacement order (its dry-run mode). Nothing is bought or created."""
+    need_write(request)
+    domain = str(body.get("domain") or "").strip().lower()
+    if not any(e["domain"] == domain and e.get("replacement") for e in heal_state.read("ledger.json", [])):
+        raise HTTPException(400, "Run the dry run first so that domain has a plan.")
+    if _order_run["running"]:
+        return {**_order_run}
+    _order_run["running"] = True
+    threading.Thread(target=_run_order_check, args=(domain,), daemon=True, name="heal-order").start()
+    return {**_order_run}
+
+
+_swap_run = {"running": False, "domain": None, "error": None, "result": None}
+
+
+def _run_swap(domain, apply):
+    from . import rotation
+    from .heal import bison
+    try:
+        r = heal_swap.swap_in(bison, heal_rules.effective(), domain, rotation.bench(), apply=apply)
+        _swap_run.update(result={k: r[k] for k in ("bench", "inboxes", "parked_inboxes", "problems") if k in r}
+                         | {"names": [r["names"][c] for c in r["attach"]], "applied": apply},
+                         error=None if not r.get("problems") else "Finished with problems: " + "; ".join(r["problems"])[:300])
+    except heal_swap.Refused as e:
+        _swap_run.update(result=None, error=f"Refused, nothing was changed: {e}")
+    except Exception as e:
+        store.log(f"self-heal: swap for {domain} failed: {str(e)[:300]}", "warn")
+        _swap_run.update(result=None, error="The swap stopped part-way. Run it again: it only attaches what is missing.")
+    finally:
+        _swap_run["running"] = False
+
+
+@app.get("/api/heal/swap")
+def heal_swap_state(request: Request):
+    need_user(request)
+    led = {e["domain"]: e for e in heal_state.read("ledger.json", []) if e.get("status") == "parked"}
+    return {**_swap_run, "actions": (led.get(_swap_run["domain"]) or {}).get("actions", [])[-30:]}
+
+
+@app.post("/api/heal/swap")
+def heal_swap_run(request: Request, body: dict = Body(...)):
+    """Swap a ready bench domain into a parked domain's campaigns. Without apply it only reports what it would do."""
+    need_write(request)
+    domain = str(body.get("domain") or "").strip().lower()
+    apply = body.get("apply") is True
+    if not config.BISON_KEY_VICTIG:
+        raise HTTPException(400, "No Bison key is set.")
+    if apply and str(body.get("confirm") or "").strip().lower() != domain:
+        raise HTTPException(400, "Type the parked domain's name to confirm.")
+    if _swap_run["running"]:
+        raise HTTPException(409, "A swap is already running.")
+    _swap_run.update(running=True, domain=domain, error=None, result=None)
+    threading.Thread(target=_run_swap, args=(domain, apply), daemon=True, name="heal-swap").start()
+    return {**_swap_run}
 
 
 @app.get("/api/heal/domain/{domain}")
