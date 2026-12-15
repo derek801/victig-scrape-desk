@@ -390,4 +390,74 @@ base.members[1] |= {entry["all_sender_ids"][0]}
 check("BLOCKED" in replace.rest_plan(base, cfg, base.senders())[0]["action"], "it will not cancel while an inbox is still in an open campaign")
 base.members[1] -= {entry["all_sender_ids"][0]}
 check("recoveryPoolRequested" in replace.rest_plan(base, cfg, base.senders())[0]["action"], "after the rest it plans a cancel that asks for the Backup Pool")
+
+# ---- swap-in from the bench ----
+from app.heal import swap                               # noqa: E402
+
+sb = fresh()
+state.save_snapshot(sb.senders())
+sp = next(d for d in rank.run(sb, cfg, sb.senders())["next_park"] if d != sb.weakest)
+pe = park.park(sb, cfg, sp, sleep=nop)
+
+
+def bench_domain(name, n, status="Connected", base_id=95000):
+    ids = []
+    for k in range(n):
+        sid = base_id + len(sb.senders_)
+        sb.senders_.append({"id": sid, "email": f"b{k}@{name}", "name": "Dana Lee", "daily_limit": 5, "tags": [], "status": status,
+                            "created_at": "2026-08-01T10:00:00Z", "emails_sent_count": 0, "unique_replied_count": 0,
+                            "interested_leads_count": 0, "bounced_count": 0})
+        ids.append(sid)
+    return ids
+
+
+ready_ids = bench_domain("getvictigbenchone.com", pe["inboxes"] - 4)       # fewer inboxes than parked: still fine
+bench_domain("getvictigbenchoff.com", 10, status="Not connected")
+busy_ids = bench_domain("getvictigbenchbusy.com", pe["inboxes"])
+sb.members[1] |= set(busy_ids)                                               # already sending somewhere: never offered
+rows = [{"domain": "getvictigbenchone.com", "ready": True, "sender_ids": ready_ids, "warmup": 96},
+        {"domain": "getvictigbenchoff.com", "ready": True, "sender_ids": [s["id"] for s in sb.senders_ if s["email"].endswith("benchoff.com")], "warmup": 99},
+        {"domain": "getvictigbenchbusy.com", "ready": True, "sender_ids": busy_ids, "warmup": 99},
+        {"domain": "getvictignotready.com", "ready": False, "sender_ids": ready_ids, "warmup": 99}]
+calls0 = len(sb.calls)
+dry = swap.swap_in(sb, cfg, sp, rows)
+check(dry["bench"] == "getvictigbenchone.com" and len(sb.calls) == calls0, "a dry run names the ready bench domain and writes nothing")
+check(all(c in dry["targets"] for c in dry["targets"]) and all(sb.status[c] in ("active", "paused", "queued") for c in dry["targets"]),
+      "it targets only the parked domain's active or paused campaigns")
+for bad_rows, why in (([], "no ready bench domain"), (rows[1:3] + rows[3:], "nothing connected or already sending")):
+    try:
+        swap.swap_in(sb, cfg, sp, bad_rows)
+        check(False, "refused: " + why)
+    except swap.Refused as e:
+        check("No bench domain is ready" in str(e), "refused when there is " + why)
+seen = {}
+orig_attach = sb.attach_senders
+def spy_attach(cid, ids):
+    seen.setdefault("ledger_first", [e for e in state.read("ledger.json") if e["domain"] == sp and (e.get("replacement") or {}).get("status") == "swapping"])
+    orig_attach(cid, ids)
+sb.attach_senders = spy_attach
+res = swap.swap_in(sb, cfg, sp, rows, apply=True)
+check(seen.get("ledger_first"), "the ledger is written before the first attach")
+check(not res["problems"] and all(set(ids) <= sb.members[cid] for cid, ids in res["attach"].items()), "the bench inboxes are in every target campaign")
+check(any(c[0] == "attach_tag" for c in sb.calls) and sb.tagged_ids(sb.tags[pe["replacement"]["tag"]]) == set(ready_ids), "the bench inboxes carry the replacement tag")
+check(not any(c[0] in ("pause", "resume", "remove") for c in sb.calls[calls0:]), "swapping in pauses and removes nothing")
+led = next(e for e in state.read("ledger.json") if e["domain"] == sp)
+check(led["replacement"]["status"] == "swapped" and led["replacement"]["source"] == "bench" and led["replacement"]["domain"] == "getvictigbenchone.com",
+      "the ledger records the swap and that it came from the bench")
+check((store.kv_get("domain_lifecycle") or {}).get("getvictigbenchone.com", {}).get("state") == "active", "the old bench list stops offering a swapped-in domain")
+try:
+    swap.swap_in(sb, cfg, sp, rows, apply=True)
+    check(False, "a second swap for the same domain is refused")
+except swap.Refused as e:
+    check("already has its replacement" in str(e), "a second swap for the same domain is refused")
+ended = fresh()
+state.save_snapshot(ended.senders())
+ep = next(d for d in rank.run(ended, cfg, ended.senders())["next_park"] if d != ended.weakest)
+park.park(ended, cfg, ep, sleep=nop)
+ended.status.update({1: "completed", 2: "completed", 3: "completed"})
+try:
+    swap.swap_in(ended, cfg, ep, rows)
+    check(False, "refused when the parked domain's campaigns have ended")
+except swap.Refused as e:
+    check("attach by hand" in str(e), "refused with 'attach by hand' when the parked domain's campaigns have ended")
 print("all checks passed")

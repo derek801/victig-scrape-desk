@@ -3,19 +3,19 @@ Needs BISON_KEY_VICTIG in the environment or .env.local."""
 import sys
 
 from app import config, store
-from app.heal import bison, cycle, export, park, provider, rank, replace, rules, state
+from app.heal import bison, cycle, export, park, provider, rank, replace, rules, state, swap
 
 
 def main():
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle", "repark", "undo", "check", "order"):
+    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle", "repark", "undo", "check", "order", "swap"):
         sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export | cycle [--apply --domain X [--force]] "
-                 "| repark | undo X | check [--apply] | order --domain X   (order is a dry run only)")
+                 "| repark | undo X | check [--apply] | order --domain X (dry run only) | swap --domain X [--apply]")
     apply = "--apply" in sys.argv
     domain = sys.argv[sys.argv.index("--domain") + 1] if "--domain" in sys.argv else None
-    if apply and not (cmd == "check" or (cmd == "cycle" and domain)):
+    if apply and not (cmd in ("check", "swap") or (cmd == "cycle" and domain)):
         sys.exit("--apply parks ONE named domain: python heal.py cycle --apply --domain example.com")
     if not config.BISON_KEY_VICTIG:
         sys.exit("BISON_KEY_VICTIG is not set")
@@ -32,6 +32,17 @@ def main():
         for r in replace.rest_plan(bison, cfg, senders):
             print(f"{r['domain']}: {r['action']}")
         print("(swap-in and cancelling are not switched on: this only reports" + ("; ledger updated)" if apply else ")"))
+        return
+    if cmd == "swap":
+        from app import rotation
+        try:
+            r = swap.swap_in(bison, rules.effective(), domain, rotation.bench(), apply=apply)
+        except swap.Refused as e:
+            sys.exit(f"REFUSED, nothing changed: {e}")
+        print(("SWAPPED IN" if apply else "would swap in") + f" {r['bench']} ({r['inboxes']} inboxes) for {r['parked']}")
+        for cid, ids in r["attach"].items():
+            print(f"  campaign {r['names'][cid]}: attach {len(ids)} inboxes")
+        print("problems: " + ("; ".join(r["problems"]) if r.get("problems") else "none") if apply else "(dry run: nothing changed)")
         return
     if cmd == "order":
         entry = next((e for e in state.read("ledger.json", []) if e["domain"] == domain and e.get("replacement")), None)
