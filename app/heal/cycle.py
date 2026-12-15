@@ -26,27 +26,26 @@ def _owners(senders):
     return out
 
 
-def plan(source, cfg, senders=None, client="victig"):
-    """-> the plan dict (also written to plan.json), after writing dry-run entries to the ledger."""
+def build(source, cfg, senders, result, client="victig", rows=None):
+    """Plan entries for `rows` (default: everything the ranking says is next), with the campaigns each must leave.
+    -> (entries, warnings, tag). Reads Bison only."""
     today = state.today()
-    senders = senders if senders is not None else source.senders()
-    result = rank.run(source, cfg, senders)
+    rows = result["next_rows"] if rows is None else rows
     by_id = {s["id"]: s for s in senders}
     camps = {c["id"]: c for c in source.campaigns() if str(c.get("status")).lower() in OPEN}
     members = {cid: source.campaign_sender_ids(cid) for cid in camps}
     cycle, workspace = cycle_name(today), cfg["clients"][client]
     tag = cfg["replacement_tag_fmt"].format(client=workspace["name"], cycle=cycle)
-    parked_ids = {i for r in result["next_rows"] for i in r["ids"]}
+    parked_ids = {i for s in senders if rank.domain_of(s) in {r["domain"] for r in rows} for i in [s["id"]]}
 
     entries, warnings = [], []
-    for r in result["next_rows"]:
-        ids = set(r["ids"])
+    for r in rows:
         mine = [by_id[i] for i in r["ids"]]
         # every sender of the domain, connected or not, must leave every open campaign it is in
-        all_ids = {s["id"] for s in senders if rank.domain_of(s) == r["domain"]}
+        all_ids = sorted(s["id"] for s in senders if rank.domain_of(s) == r["domain"])
         leaves = {}
         for cid, ms in members.items():
-            gone = sorted(all_ids & ms)
+            gone = sorted(set(all_ids) & ms)
             if gone:
                 leaves[cid] = gone
         left = []
@@ -63,10 +62,20 @@ def plan(source, cfg, senders=None, client="victig"):
             "mode": result["basis"], "reply_rate": r["reply_rate"], "replies": r["rep"], "sends": r["sent"],
             "peer_reply_rate": r["peer_rate"], "peers": r["peers"], "score": r["z"], "inboxes": len(r["ids"]),
             "sender_names": _owners(mine), "daily_limit": int(statistics.median(limits)) if limits else None,
-            "sender_ids": r["ids"], "campaigns": {str(c): v for c, v in leaves.items()}, "leaves": left,
-            "actions": [], "cancel": {},
+            "sender_ids": r["ids"], "all_sender_ids": all_ids, "campaigns": {str(c): v for c, v in leaves.items()},
+            "leaves": left, "actions": [], "cancel": {},
             "replacement": {"tag": tag, "provider": "hypertide", "inboxes": len(r["ids"]), "status": "awaiting_order",
                             "forwarding_domain": workspace["forwarding_domain"], "warmup_limit": workspace["warmup_limit"]}})
+    return entries, warnings, tag
+
+
+def plan(source, cfg, senders=None, client="victig"):
+    """-> the plan dict (also written to plan.json), after writing dry-run entries to the ledger."""
+    today = state.today()
+    senders = senders if senders is not None else source.senders()
+    result = rank.run(source, cfg, senders)
+    cycle = cycle_name(today)
+    entries, warnings, tag = build(source, cfg, senders, result, client)
 
     already = [e for e in state.read("ledger.json", []) if e.get("cycle") == cycle and e.get("status") != "dry-run"]
     if already:

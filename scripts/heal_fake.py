@@ -81,3 +81,64 @@ class Fake:
         rnd = random.Random(start)
         return [{"id": s["id"], "warmup_emails_sent": rnd.randint(8, 30), "warmup_score": rnd.choice((99, 98, 100, 96, 88))}
                 for s in self.senders_]
+
+
+class Writable(Fake):
+    """The same fleet with campaigns that change. Mimics Bison: a campaign must be paused before senders come out, and
+    the removal lands later (`lag` polls). `calls` records every write so tests can see exactly what was touched."""
+
+    def __init__(self, *a, lag=3, fail_resume=(), **k):
+        super().__init__(*a, **k)
+        self.status = {c["id"]: c["status"] for c in Fake.campaigns(self)}
+        self.members = {c: set(Fake.campaign_sender_ids(self, c)) for c in self.status}
+        self.lag, self.fail_resume, self.pending, self.calls = lag, set(fail_resume), [], []
+        self.tags, self.tagged = {}, {}
+
+    def campaigns(self):
+        return [{**c, "status": self.status[c["id"]]} for c in Fake.campaigns(self)]
+
+    def campaign_sender_ids(self, cid):
+        return set(self.members[cid])
+
+    def campaign_status(self, cid):
+        return self.status[cid]
+
+    def pause(self, cid):
+        self.calls.append(("pause", cid))
+        self.status[cid] = "paused"
+
+    def resume(self, cid):
+        self.calls.append(("resume", cid))
+        if cid in self.fail_resume:
+            raise RuntimeError("Bison said no")
+        self.status[cid] = "active"
+
+    def remove_senders(self, cid, ids):
+        self.calls.append(("remove", cid, tuple(ids)))
+        if self.status[cid] not in ("paused", "draft"):
+            raise RuntimeError("campaign must be paused")
+        self.pending.append([self.lag, cid, set(ids)])
+
+    def attach_senders(self, cid, ids):
+        self.calls.append(("attach", cid, tuple(ids)))
+        self.members[cid] |= set(ids)
+
+    def sender_open_campaigns(self, sid):
+        for p in self.pending:                    # every poll moves the queued removal closer
+            p[0] -= 1
+            if p[0] <= 0:
+                self.members[p[1]] -= p[2]
+        self.pending = [p for p in self.pending if p[0] > 0]
+        return {c for c, m in self.members.items() if sid in m and self.status[c] not in ("completed", "archived")}
+
+    def tag_id(self, name):
+        self.calls.append(("tag", name))
+        return self.tags.setdefault(name, len(self.tags) + 1)
+
+    def attach_tag(self, tid, ids):
+        self.calls.append(("attach_tag", tid))
+        self.tagged.setdefault(tid, set()).update(ids)
+
+    def tagged_ids(self, tid):
+        return set(self.tagged.get(tid, ()))
+

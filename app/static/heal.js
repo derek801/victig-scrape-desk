@@ -309,7 +309,9 @@ async function runPlan(){
   try{await api("/api/heal/plan/run",{})}catch(e){$("healPlanBtn").disabled=false;return}
   loadPlan();
 }
+let planNow={entries:[]};
 function drawPlan(p){
+  planNow=p;
   $("healPlanBtn").disabled=!!p.running;
   if(p.running)$("healPlanNote").textContent="Reading Bison. This takes a minute or two.";
   else if(p.error)$("healPlanNote").textContent=p.error;
@@ -319,6 +321,32 @@ function drawPlan(p){
   $("healPlan").innerHTML=(p.entries.length?"":`<p class="muted">No domain would be parked.</p>`)+p.entries.map(e=>`<div class="entry"><h3>Would park <button class="link" data-domain="${esc(e.domain)}">${esc(e.domain)}</button></h3>
     <div class="small">${pct(e.reply_rate)} against ${pct(e.peer_reply_rate)} for ${e.peers} similar domains (${fmt(e.replies)} replies from ${fmt(e.sends)} sends), score ${e.score.toFixed(2)}. ${e.inboxes} inboxes, daily limit ${e.daily_limit==null?"unknown":e.daily_limit}.</div>
     <ul class="small">${e.leaves.map(c=>`<li>Leaves <b>${esc(c.name||"campaign "+c.id)}</b> (${esc(c.status)}, ${c.inboxes} inboxes; ${c.pauses?"paused for about a minute, then resumed":"not running, no pause needed"}). ${fmt(c.senders_left)} inboxes remain.</li>`).join("")||"<li>Not in any open campaign.</li>"}
+    <li class="plan-go"><button class="danger" data-park="${esc(e.domain)}">Park this domain…</button> <span class="muted">Takes its inboxes out of the campaigns above, tags them and keeps warm-up on. Best done at night.</span></li>
     <li>Replacement to order: 1 domain with ${e.replacement.inboxes} inboxes named ${esc(names(e))}, warm-up limit ${e.replacement.warmup_limit}, forwarding to ${esc(e.replacement.forwarding_domain)}, tagged <code>${esc(e.replacement.tag)}</code>. Ordering is off, so a person buys it.</li></ul></div>`).join("")+
     (p.warnings.length?`<ul class="small warn">${p.warnings.map(w=>`<li>${esc(w)}</li>`).join("")}</ul>`:"");
+}
+
+// ---- parking one domain: the person types its name, then it runs in the background ----
+let parkTimer=null;
+document.addEventListener("click",ev=>{
+  const b=ev.target.closest("[data-park]");if(!b)return;
+  const e=(planNow.entries||[]).find(x=>x.domain===b.dataset.park);if(!e)return;
+  const names=e.leaves.map(c=>`<li><b>${esc(c.name||"campaign "+c.id)}</b> (${esc(c.status)}, ${c.inboxes} inboxes${c.pauses?"; paused for about a minute, then resumed":""})</li>`).join("");
+  openDialog("Park "+e.domain,`<p>This changes Bison for real. ${e.inboxes} inboxes of <b>${esc(e.domain)}</b> come out of:</p><ul>${names}</ul>
+    ${(planNow.warnings||[]).filter(w=>w.startsWith(e.domain+":")).map(w=>`<p class="warn small"><b>This will be refused:</b> ${esc(w)}</p>`).join("")}<p class="small">Warm-up stays on. Nothing is bought or cancelled. If a step fails the desk resumes the campaigns it paused and tells you what to finish.</p>
+    <p><label>Type <b>${esc(e.domain)}</b> to confirm<br><input id="parkConfirm" autocomplete="off" spellcheck="false" style="width:100%"></label></p>
+    <p><button class="danger" id="parkGo" disabled>Park now</button></p><div id="parkOut" class="small" role="status"></div>`);
+  $("parkConfirm").oninput=()=>{$("parkGo").disabled=$("parkConfirm").value.trim().toLowerCase()!==e.domain};
+  $("parkGo").onclick=async()=>{
+    $("parkGo").disabled=true;$("parkConfirm").disabled=true;$("parkOut").textContent="Starting…";
+    try{await api("/api/heal/park",{domain:e.domain,confirm:$("parkConfirm").value})}catch(x){$("parkOut").textContent="Not started. "+(x.message||"");return}
+    pollPark();parkTimer=setInterval(pollPark,4000);
+  };
+});
+async function pollPark(){
+  let p;try{const r=await fetch("/api/heal/park");if(!r.ok)return;p=await r.json()}catch(e){return}
+  const out=$("parkOut");if(!out)return;
+  out.innerHTML=(p.running?"Running…":p.error?esc(p.error):"Finished. Reload the page to see it in the log.")+
+    `<ul>${p.actions.map(a=>`<li>${esc(a.replace(/^\S+ /,""))}</li>`).join("")}</ul>`;
+  if(!p.running&&parkTimer){clearInterval(parkTimer);parkTimer=null}
 }

@@ -3,17 +3,20 @@ Needs BISON_KEY_VICTIG in the environment or .env.local."""
 import sys
 
 from app import config, store
-from app.heal import bison, cycle, export, rank, rules, state
+from app.heal import bison, cycle, export, park, rank, rules, state
 
 
 def main():
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle"):
-        sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export | cycle")
-    if "--apply" in sys.argv:
-        sys.exit("--apply is not built yet: a real park needs a person's OK first.")
+    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle", "repark", "undo"):
+        sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export | cycle [--apply --domain X [--force]] "
+                 "| repark | undo X")
+    apply = "--apply" in sys.argv
+    domain = sys.argv[sys.argv.index("--domain") + 1] if "--domain" in sys.argv else None
+    if apply and not (cmd == "cycle" and domain):
+        sys.exit("--apply parks ONE named domain: python heal.py cycle --apply --domain example.com")
     if not config.BISON_KEY_VICTIG:
         sys.exit("BISON_KEY_VICTIG is not set")
     store.init()
@@ -21,6 +24,22 @@ def main():
     state.save_snapshot(senders)
     print(f"snapshot saved: {len(senders)} senders (matches Bison's total)")
     if cmd == "snapshot":
+        return
+    if cmd == "repark":
+        for d, problems in park.repark(bison).items():
+            print(d, "clean" if not problems else "STILL: " + "; ".join(problems))
+        return
+    if cmd == "undo":
+        e = park.undo(bison, sys.argv[2])
+        print("undone:", e["domain"])
+        return
+    if cmd == "cycle" and apply:
+        try:
+            e = park.park(bison, rules.effective(), domain, force="--force" in sys.argv)
+        except park.Refused as r:
+            sys.exit(f"REFUSED, nothing changed: {r}")
+        print("\n".join(e["actions"]))
+        print("clean" if not e["problems"] else "PROBLEMS: " + "; ".join(e["problems"]))
         return
     if cmd == "cycle":
         p = cycle.plan(bison, rules.effective(), senders)

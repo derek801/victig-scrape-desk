@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
-from .heal import cycle as heal_cycle, rules as heal_rules, state as heal_state
+from .heal import cycle as heal_cycle, park as heal_park, rules as heal_rules, state as heal_state
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -441,6 +441,47 @@ def heal_plan_run(request: Request):
     _plan_run.update(running=True, error=None)
     threading.Thread(target=_run_plan, daemon=True, name="heal-plan").start()
     return {**_plan_run}
+
+
+_park_run = {"running": False, "domain": None, "error": None}
+
+
+def _run_park(domain):
+    from .heal import bison
+    try:
+        e = heal_park.park(bison, heal_rules.effective(), domain)
+        _park_run["error"] = None if not e["problems"] else "Finished with problems: " + "; ".join(e["problems"])[:400]
+    except heal_park.Refused as r:
+        _park_run["error"] = f"Refused, nothing was changed: {r}"
+    except Exception as e:
+        store.log(f"self-heal: park of {domain} failed: {str(e)[:300]}", "warn")
+        _park_run["error"] = "The park stopped part-way. Check the log below, then run repark."
+    finally:
+        _park_run["running"] = False
+
+
+@app.get("/api/heal/park")
+def heal_park_state(request: Request):
+    need_user(request)
+    led = {e["domain"]: e for e in heal_state.read("ledger.json", []) if e.get("status") == "parked"}
+    d = _park_run["domain"]
+    return {**_park_run, "actions": (led.get(d) or {}).get("actions", [])[-40:]}
+
+
+@app.post("/api/heal/park")
+def heal_park_run(request: Request, body: dict = Body(...)):
+    """Park ONE domain, started by a person who typed its name. Runs in the background."""
+    need_write(request)
+    domain = str(body.get("domain") or "").strip().lower()
+    if not config.BISON_KEY_VICTIG:
+        raise HTTPException(400, "No Bison key is set.")
+    if body.get("confirm", "").strip().lower() != domain or not domain:
+        raise HTTPException(400, "Type the domain's name to confirm.")
+    if _park_run["running"]:
+        raise HTTPException(409, "A park is already running.")
+    _park_run.update(running=True, domain=domain, error=None)
+    threading.Thread(target=_run_park, args=(domain,), daemon=True, name="heal-park").start()
+    return {**_park_run}
 
 
 @app.get("/api/heal/domain/{domain}")
