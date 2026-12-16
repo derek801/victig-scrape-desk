@@ -29,7 +29,7 @@ function renderHeal(){
   $("healCleanup").textContent=nc.length?`To clean up in Bison: ${nc.map(([k,n])=>`${k} has ${n} disconnected inbox${n>1?"es":""} in active campaigns`).join("; ")}.`:"";
   if(!d.date)return;
   const run=healRanked(healRules());
-  drawWorkspace(run);drawTrend();drawDomains(run);drawLog();loadPlan();
+  drawWorkspace(run);drawTrend();drawDomains(run);drawLog();loadPlan();loadApproval();
   // never redraw the form under someone's cursor
   if(healDraft||$("healRules").contains(document.activeElement))drawPreview();else drawRules();
 }
@@ -321,7 +321,7 @@ function drawPlan(p){
   $("healPlan").innerHTML=(p.entries.length?"":`<p class="muted">No domain would be parked.</p>`)+p.entries.map(e=>`<div class="entry"><h3>Would park <button class="link" data-domain="${esc(e.domain)}">${esc(e.domain)}</button></h3>
     <div class="small">${pct(e.reply_rate)} against ${pct(e.peer_reply_rate)} for ${e.peers} similar domains (${fmt(e.replies)} replies from ${fmt(e.sends)} sends), score ${e.score.toFixed(2)}. ${e.inboxes} inboxes, daily limit ${e.daily_limit==null?"unknown":e.daily_limit}.</div>
     <ul class="small">${e.leaves.map(c=>`<li>Leaves <b>${esc(c.name||"campaign "+c.id)}</b> (${esc(c.status)}, ${c.inboxes} inboxes; ${c.pauses?"paused for about a minute, then resumed":"not running, no pause needed"}). ${fmt(c.senders_left)} inboxes remain.</li>`).join("")||"<li>Not in any open campaign.</li>"}
-    <li class="plan-go"><button class="danger" data-park="${esc(e.domain)}">Park this domain…</button> <span class="muted">Takes its inboxes out of the campaigns above, tags them and keeps warm-up on. Best done at night.</span></li>
+    <li class="plan-go"><button class="danger" data-park="${esc(e.domain)}">Park this domain now…</button> <button data-approve="${esc(e.domain)}">Approve for tonight…</button> <span class="muted">Approving lets the desk park it and swap in a ready bench domain at night by itself.</span></li>
     <li class="plan-go"><button data-ordercheck="${esc(e.domain)}">Check the order with Hypertide (dry run)</button> <span class="muted">Nothing is bought or created.</span></li>
     <li>Replacement to order: 1 domain with ${e.replacement.inboxes} inboxes named ${esc(names(e))}, warm-up limit ${e.replacement.warmup_limit}, forwarding to ${esc(e.replacement.forwarding_domain)}, tagged <code>${esc(e.replacement.tag)}</code>. Ordering is off, so a person buys it.</li></ul></div>`).join("")+
     (p.warnings.length?`<ul class="small warn">${p.warnings.map(w=>`<li>${esc(w)}</li>`).join("")}</ul>`:"");
@@ -365,4 +365,37 @@ document.addEventListener("click",async ev=>{
       <p class="small">Inboxes: the order would give ${o.inboxes_given}; ${o.inboxes_wanted} were parked.</p>
       ${(o.warnings||[]).map(w=>`<p class="warn small">${esc(w)}</p>`).join("")}`);
   },3000);
+});
+
+// ---- an approved park: a person approves one domain, the desk runs it at night by itself ----
+let apprNow=null;
+async function loadApproval(){
+  let j;try{const r=await fetch("/api/heal/approval");if(!r.ok)return;j=await r.json()}catch(e){return}
+  apprNow=j;const a=j.approval,el=$("healApproval");if(!a||a.status==="cancelled"){el.innerHTML="";return}
+  const when=t=>new Date(t).toLocaleString([], {weekday:"short",hour:"numeric",minute:"2-digit",timeZone:j.timezone,timeZoneName:"short"});
+  const bad=["stopped","failed","interrupted"].includes(a.status),wait=a.status==="pending"||a.status==="running";
+  const head={pending:`Approved by ${esc(a.approved_by)}: the desk will park <b>${esc(a.domain)}</b> and swap in a ready bench domain at ${esc(when(a.run_at))}.`,
+    running:`Running now: parking ${esc(a.domain)}.`,done:`Done. ${esc(a.result)}`,
+    stopped:`Did not finish. ${esc(a.result)}`,failed:`Failed. ${esc(a.result)}`,interrupted:`Interrupted. ${esc(a.result)}`,
+    expired:`Expired without running. ${esc(a.result)}`}[a.status]||esc(a.status);
+  el.innerHTML=`<div class="approval ${bad?"bad":wait?"wait":""}">${head}${a.status==="pending"?` <button data-appr-cancel>Cancel</button>`:""}</div>`;
+}
+document.addEventListener("click",async ev=>{
+  if(ev.target.closest("[data-appr-cancel]")){try{await api("/api/heal/approval",{action:"cancel"})}catch(e){}loadApproval();return}
+  const b=ev.target.closest("[data-approve]");if(!b)return;
+  const e=(planNow.entries||[]).find(x=>x.domain===b.dataset.approve);if(!e)return;
+  await loadApproval();
+  const j=apprNow||{},ready=j.bench_ready,names=e.leaves.map(c=>`<li><b>${esc(c.name||"campaign "+c.id)}</b> (${esc(c.status)}, ${c.inboxes} inboxes)</li>`).join("");
+  const benchLine=ready==null?"The bench could not be read just now.":ready.length?`Ready on the bench now: <b>${ready.map(esc).join(", ")}</b>.`:"<b>No bench domain is ready right now.</b> The desk would do nothing.";
+  openDialog("Approve "+e.domain+" for tonight",`<p>At <b>${esc(j.nightly_time||"23:45")} ${esc(j.timezone||"")}</b> the desk itself will:</p>
+    <ol><li>Take the ${e.inboxes} inboxes of <b>${esc(e.domain)}</b> out of:<ul>${names}</ul></li><li>Put a ready bench domain into those campaigns.</li></ol>
+    <p class="small">${benchLine} It checks again at that time and does nothing if the ranking, the campaigns or the bench have changed, or if there is no ready bench domain. It runs once. If the desk is down then, it still tries for up to ${j.catchup_hours||6} hours, then gives up. Nothing is bought. If it stops, the page and the daily check say so.</p>
+    <p><label>Type <b>${esc(e.domain)}</b> to approve<br><input id="apprConfirm" autocomplete="off" spellcheck="false" style="width:100%"></label></p>
+    <p><button id="apprGo" disabled>Approve for tonight</button></p><div id="apprOut" class="small" role="status"></div>`);
+  $("apprConfirm").oninput=()=>{$("apprGo").disabled=$("apprConfirm").value.trim().toLowerCase()!==e.domain};
+  $("apprGo").onclick=async()=>{
+    $("apprGo").disabled=true;
+    try{await api("/api/heal/approval",{domain:e.domain,confirm:$("apprConfirm").value})}catch(x){$("apprOut").textContent="Not approved. "+(x.message||"");return}
+    $("apprOut").textContent="Approved. You can close this page: the desk runs it by itself.";loadApproval();
+  };
 });

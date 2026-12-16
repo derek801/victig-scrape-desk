@@ -460,4 +460,97 @@ try:
     check(False, "refused when the parked domain's campaigns have ended")
 except swap.Refused as e:
     check("attach by hand" in str(e), "refused with 'attach by hand' when the parked domain's campaigns have ended")
+
+# ---- an approved park, run by the desk itself ----
+from zoneinfo import ZoneInfo                           # noqa: E402
+from app import alerts                                  # noqa: E402
+from app.heal import approval                           # noqa: E402
+
+UTC = dt.timezone.utc
+
+
+def scene(fail_resume=(), bench_ready=True):
+    store.kv_set("alerts_open", {})
+    store.kv_set("domain_lifecycle", {})
+    for n in ("approval.json", "plan.json"):
+        (state.root() / n).unlink(missing_ok=True)
+    w = fresh(fail_resume=fail_resume)
+    state.save_snapshot(w.senders())
+    p = cycle.plan(w, cfg, w.senders())
+    d = next(e["domain"] for e in p["entries"] if e["domain"] != w.weakest)
+    ids = []
+    for k in range(40):
+        sid = 97000 + k
+        w.senders_.append({"id": sid, "email": f"b{k}@getvictigspare.com", "name": "Dana Lee", "daily_limit": 5, "tags": [],
+                           "status": "Connected", "created_at": "2026-08-01T10:00:00Z", "emails_sent_count": 0,
+                           "unique_replied_count": 0, "interested_leads_count": 0, "bounced_count": 0})
+        ids.append(sid)
+    rows = [{"domain": "getvictigspare.com", "ready": bench_ready, "sender_ids": ids, "warmup": 95}]
+    w.calls.clear()
+    return w, d, rows
+
+
+NOW = dt.datetime(2026, 12, 15, 22, 0, tzinfo=UTC)                  # 3 pm in Denver
+w, d, rows = scene()
+try:
+    approval.approve("not-in-the-plan.com", "max@example.com", cfg, now=NOW)
+    check(False, "an approval for a domain that is not in the dry run is refused")
+except park.Refused:
+    check(True, "an approval for a domain that is not in the dry run is refused")
+a = approval.approve(d, "max@example.com", cfg, now=NOW)
+local = dt.datetime.fromisoformat(a["run_at"]).astimezone(ZoneInfo(cfg["timezone"]))
+check(a["status"] == "pending" and local.strftime("%H:%M") == "23:45" and local.day == 15 and a["approved_by"] == "max@example.com",
+      "an approval is recorded with who approved it and runs at the nightly time that evening")
+try:
+    approval.approve(d, "max@example.com", cfg, now=NOW)
+    check(False, "a second approval while one is pending is refused")
+except park.Refused:
+    check(True, "a second approval while one is pending is refused")
+run_at = dt.datetime.fromisoformat(a["run_at"])
+approval.tick(w, cfg, rows, now=run_at - dt.timedelta(minutes=1), sleep=nop)
+check(w.calls == [] and approval.read()["status"] == "pending", "nothing happens before the scheduled time")
+approval.tick(w, cfg, rows, now=run_at + dt.timedelta(minutes=1), sleep=nop)
+done = approval.read()
+led = next(e for e in state.read("ledger.json") if e["domain"] == d)
+check(done["status"] == "done" and "getvictigspare.com" in done["result"], "at the scheduled time the desk parks and swaps in the bench domain by itself")
+check(led["status"] == "parked" and led["replacement"]["status"] == "swapped" and led["replacement"]["source"] == "bench", "the ledger shows the park and the bench swap")
+check(w.status[1] == "active" and w.status[2] == "active", "campaigns are running again afterwards")
+n = len(w.calls)
+approval.tick(w, cfg, rows, now=run_at + dt.timedelta(minutes=10), sleep=nop)
+check(len(w.calls) == n, "an approval runs once and never again")
+try:
+    approval.approve(d, "max@example.com", cfg, now=run_at + dt.timedelta(hours=1))
+    check(False, "a second park in the same month is refused")
+except park.Refused as e:
+    check("already ran" in str(e) or "not in the latest" in str(e), "a second park in the same month is refused")
+
+w, d, rows = scene(bench_ready=False)
+a = approval.approve(d, "max@example.com", cfg, now=NOW)
+approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(minutes=1), sleep=nop)
+check(approval.read()["status"] == "stopped" and w.calls == [] and "no bench domain" in approval.read()["result"], "with no ready bench domain nothing is parked")
+check(approval.KEY in alerts.due_alerts(), "a stopped run raises an alert so a person hears about it")
+
+w, d, rows = scene(fail_resume=(1,))
+a = approval.approve(d, "max@example.com", cfg, now=NOW)
+approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(minutes=1), sleep=nop)
+check(approval.read()["status"] == "stopped" and not any(c[0] == "attach" for c in w.calls) and "RESUME" in approval.read()["result"],
+      "a park with problems is not followed by a swap and says what to do")
+
+w, d, rows = scene()
+a = approval.approve(d, "max@example.com", cfg, now=NOW)
+approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(hours=7), sleep=nop)
+check(approval.read()["status"] == "expired" and w.calls == [], "an approval that missed its window expires and does nothing")
+
+w, d, rows = scene()
+a = approval.approve(d, "max@example.com", cfg, now=NOW)
+a["status"], a["started_at"] = "running", (dt.datetime.fromisoformat(a["run_at"])).isoformat()
+state.write("approval.json", a)
+approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(hours=2), sleep=nop)
+check(approval.read()["status"] == "interrupted" and w.calls == [], "a run cut off by a restart is marked and never repeated by itself")
+
+w, d, rows = scene()
+a = approval.approve(d, "max@example.com", cfg, now=NOW)
+approval.cancel("max@example.com")
+approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(minutes=1), sleep=nop)
+check(approval.read()["status"] == "cancelled" and w.calls == [], "a cancelled approval never runs")
 print("all checks passed")
