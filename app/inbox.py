@@ -454,9 +454,24 @@ def _heal_rank():
         store.log(f"self-heal: ranking failed: {str(e)[:300]}", "warn")
 
 
+def _approval_loop():
+    """Every 30 s: run a person-approved park when its time comes (see heal/approval.py). Cheap when nothing is pending."""
+    while True:
+        try:
+            from .heal import approval, bison, rules
+            a = approval.read()
+            if a and a["status"] in ("pending", "running"):
+                from . import rotation
+                approval.tick(bison, rules.effective(), rotation.bench)
+        except Exception as e:
+            store.log(f"self-heal: approval loop: {str(e)[:200]}", "warn")
+        time.sleep(30)
+
+
 def start():
     if config.BISON_KEY_VICTIG:
         threading.Thread(target=loop, daemon=True, name="inbox").start()
+        threading.Thread(target=_approval_loop, daemon=True, name="heal-approval").start()
 
 
 def sync_in_background():

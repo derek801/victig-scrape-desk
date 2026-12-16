@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
-from .heal import cycle as heal_cycle, park as heal_park, provider as heal_provider, rules as heal_rules, state as heal_state, swap as heal_swap
+from .heal import cycle as heal_cycle, park as heal_park, approval as heal_approval, provider as heal_provider, rules as heal_rules, state as heal_state, swap as heal_swap
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -560,6 +560,34 @@ def heal_swap_run(request: Request, body: dict = Body(...)):
     _swap_run.update(running=True, domain=domain, error=None, result=None)
     threading.Thread(target=_run_swap, args=(domain, apply), daemon=True, name="heal-swap").start()
     return {**_swap_run}
+
+
+@app.get("/api/heal/approval")
+def heal_approval_state(request: Request):
+    need_user(request)
+    cfg = heal_rules.effective()
+    try:
+        ready = [c["domain"] for c in rotation.bench_status().get("candidates", []) if c.get("ready")]
+    except Exception:
+        ready = None
+    return {"approval": heal_approval.read(), "nightly_time": cfg["nightly_time"], "timezone": cfg["timezone"],
+            "catchup_hours": cfg["approval_catchup_hours"], "bench_ready": ready}
+
+
+@app.post("/api/heal/approval")
+def heal_approval_post(request: Request, body: dict = Body(...)):
+    """A person approves ONE domain to be parked and replaced from the bench at the nightly time, or cancels a pending one."""
+    need_write(request)
+    who = user(request) or "someone"
+    try:
+        if body.get("action") == "cancel":
+            return {"approval": heal_approval.cancel(who)}
+        domain = str(body.get("domain") or "").strip().lower()
+        if not domain or str(body.get("confirm") or "").strip().lower() != domain:
+            raise HTTPException(400, "Type the domain's name to confirm.")
+        return {"approval": heal_approval.approve(domain, who, heal_rules.effective())}
+    except heal_park.Refused as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/heal/domain/{domain}")
