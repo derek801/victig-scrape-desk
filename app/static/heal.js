@@ -389,7 +389,7 @@ document.addEventListener("click",async ev=>{
   const benchLine=ready==null?"The bench could not be read just now.":ready.length?`Ready on the bench now: <b>${ready.map(esc).join(", ")}</b>.`:"<b>No bench domain is ready right now.</b> The desk would do nothing.";
   openDialog("Approve "+e.domain+" for tonight",`<p>At <b>${esc(j.nightly_time||"23:45")} ${esc(j.timezone||"")}</b> the desk itself will:</p>
     <ol><li>Take the ${e.inboxes} inboxes of <b>${esc(e.domain)}</b> out of:<ul>${names}</ul></li><li>Put a ready bench domain into those campaigns.</li></ol>
-    <p class="small">${benchLine} It checks again at that time and does nothing if the ranking, the campaigns or the bench have changed, or if there is no ready bench domain. It runs once. If the desk is down then, it still tries for up to ${j.catchup_hours||6} hours, then gives up. Nothing is bought. If it stops, the page and the daily check say so.</p>
+    <p class="small">${benchLine} It checks again at that time and does nothing if the ranking, the campaigns or the bench have changed, or if there is no ready bench domain. It runs once. If the desk is down then, it still tries for up to ${j.catchup_hours||1} hour${(j.catchup_hours||1)===1?"":"s"}, then gives up. Nothing is bought. If it stops, the page and the daily check say so.</p>
     <p><label>Type <b>${esc(e.domain)}</b> to approve<br><input id="apprConfirm" autocomplete="off" spellcheck="false" style="width:100%"></label></p>
     <p><button id="apprGo" disabled>Approve for tonight</button></p><div id="apprOut" class="small" role="status"></div>`);
   $("apprConfirm").oninput=()=>{$("apprGo").disabled=$("apprConfirm").value.trim().toLowerCase()!==e.domain};

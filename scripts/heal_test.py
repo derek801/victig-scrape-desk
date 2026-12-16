@@ -538,7 +538,11 @@ check(approval.read()["status"] == "stopped" and not any(c[0] == "attach" for c 
 
 w, d, rows = scene()
 a = approval.approve(d, "max@example.com", cfg, now=NOW)
-approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(hours=7), sleep=nop)
+approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(minutes=45), sleep=nop)
+check(approval.read()["status"] == "done", "a desk that was down at the scheduled time still runs it within the hour")
+w, d, rows = scene()
+a = approval.approve(d, "max@example.com", cfg, now=NOW)
+approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(hours=2), sleep=nop)
 check(approval.read()["status"] == "expired" and w.calls == [], "an approval that missed its window expires and does nothing")
 
 w, d, rows = scene()

@@ -28,5 +28,5 @@
   "replacement_tag_fmt": "SelfHeal {client} {cycle}",
   "parked_tag_fmt": "SelfHeal parked {cycle}",
   "nightly_time": "23:45",
-  "approval_catchup_hours": 6
+  "approval_catchup_hours": 1
 }
