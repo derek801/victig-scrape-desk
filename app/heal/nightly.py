@@ -10,6 +10,8 @@ from .. import alerts, store
 from . import cycle, park, provider, rank, state, swap
 
 SWITCH, CANCEL_OK, RAN, ALERT = "heal_auto", "heal_cancel_ok", "heal_nightly_ran", "heal:nightly"
+# A failed run's alert (ALERT) stays until a person resolves it. WAITING is re-checked every night.
+WAITING = "heal:cancel-approval"
 
 
 def switched_on():
@@ -19,7 +21,13 @@ def switched_on():
 def set_switch(on, by):
     store.kv_set(SWITCH, {"on": bool(on), "by": by, "at": store.iso()})
     if not on:
-        alerts.clear(ALERT, quiet=True)
+        resolve()
+        alerts.clear(WAITING, quiet=True)
+
+
+def resolve():
+    """A person has dealt with the failed run."""
+    alerts.clear(ALERT, quiet=True)
 
 
 def resting(cfg, today=None):
@@ -58,6 +66,7 @@ def cancel(source, cfg, domain, hyper, http=None):
     entry["cancel"].update(status="cancelled" if ok else "failed", note=note)
     if ok:
         entry["status"] = "cancelled"
+        alerts.clear(WAITING, quiet=True)
         life = store.kv_get("domain_lifecycle") or {}
         life[domain] = {"state": "resting", "since": store.iso()}            # the bench offers it again once the pool says ready
         store.kv_set("domain_lifecycle", life)
@@ -113,7 +122,7 @@ def tick(source, cfg, bench_rows, hyper, now=None, http=None, sleep=None):
     if not slot or store.kv_get(RAN) == slot.date().isoformat():
         return None
     store.kv_set(RAN, slot.date().isoformat())                      # marked first: one run a night, never repeated
-    lines, bad = [], False
+    lines, bad, waiting = [], False, []
     try:
         if any(e.get("status") == "parked" and e.get("incomplete") for e in state.read("ledger.json", [])):
             for domain, problems in park.repark(source, **({"sleep": sleep} if sleep else {})).items():
@@ -129,8 +138,7 @@ def tick(source, cfg, bench_rows, hyper, now=None, http=None, sleep=None):
                 if not r["over"] or r["cancel"]:                     # a failed or unanswered cancel waits for a person
                     continue
                 if not store.kv_get(CANCEL_OK):
-                    lines.append(f"{r['domain']}'s rest is over. The first cancel needs your approval on Inbox Health.")
-                    bad = True
+                    waiting.append(f"{r['domain']}'s rest is over. The first cancel needs your approval on Inbox Health.")
                     continue
                 try:
                     ok, note = cancel(source, cfg, r["domain"], hyper, http)
@@ -142,11 +150,14 @@ def tick(source, cfg, bench_rows, hyper, now=None, http=None, sleep=None):
     except Exception as e:
         lines.append("The nightly run crashed: " + str(e)[:200])
         bad = True
-    if lines:
-        store.log("self-heal nightly: " + " ".join(lines)[:600], "warn" if bad else "info")
-    state.write("nightly.json", {"at": store.iso(), "lines": lines, "problem": bad})
     if bad:
         alerts.raise_alert(ALERT, "The automatic rotation needs a person: " + " ".join(lines)[:300], grace_min=0)
+    if waiting:
+        alerts.raise_alert(WAITING, " ".join(waiting)[:300], grace_min=0)
     else:
-        alerts.clear(ALERT, quiet=True)
+        alerts.clear(WAITING, quiet=True)
+    lines += waiting
+    if lines:
+        store.log("self-heal nightly: " + " ".join(lines)[:600], "warn" if bad or waiting else "info")
+    state.write("nightly.json", {"at": store.iso(), "lines": lines, "problem": bad or bool(waiting)})
     return lines

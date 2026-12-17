@@ -617,7 +617,8 @@ def heal_auto_state(request: Request):
     return {"on": heal_nightly.switched_on(), "switch": store.kv_get(heal_nightly.SWITCH), "park_day": cfg["park_day"],
             "nightly_time": cfg["nightly_time"], "timezone": cfg["timezone"], "per_month": cfg["domains_per_cycle"],
             "cancel_after_rest": cfg["cancel_after_rest"], "cancel_approved": bool(store.kv_get(heal_nightly.CANCEL_OK)),
-            "resting": heal_nightly.resting(cfg), "last": heal_state.read("nightly.json"), "cancel_run": _cancel_run}
+            "resting": heal_nightly.resting(cfg), "alert": (alerts.open_alerts().get(heal_nightly.ALERT) or {}).get("text"),
+            "last": heal_state.read("nightly.json"), "cancel_run": _cancel_run}
 
 
 @app.post("/api/heal/auto")
@@ -633,6 +634,15 @@ def heal_auto_set(request: Request, body: dict = Body(...)):
             store.kv_set(heal_nightly.RAN, slot.date().isoformat())
     heal_nightly.set_switch(on, user(request) or "someone")
     return {"on": heal_nightly.switched_on()}
+
+
+@app.post("/api/heal/resolve")
+def heal_resolve(request: Request):
+    """A person has dealt with a failed automatic run: take its alert off the page and the daily check."""
+    need_write(request)
+    heal_nightly.resolve()
+    store.log(f"Rotation alert marked resolved by {user(request) or 'someone'}")
+    return {"ok": True}
 
 
 @app.post("/api/heal/cancel")

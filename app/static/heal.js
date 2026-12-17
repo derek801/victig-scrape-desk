@@ -414,7 +414,7 @@ async function loadAuto(){
   const last=j.last&&j.last.lines&&j.last.lines.length?`<div class="small muted">Last automatic run: ${esc(j.last.lines.join(" "))}</div>`:"";
   $("healAuto").innerHTML=`<div class="approval ${j.on?"":"wait"}"><div><b>Automatic monthly rotation: ${j.on?"On":"Off"}.</b>
     <span class="small">${j.on?`On day ${j.park_day} at ${esc(j.nightly_time)} ${esc(j.timezone)} the desk parks up to ${j.per_month} and swaps in bench domains by itself.`:"Nothing runs by itself."}</span>
-    <button data-auto="${j.on?"off":"on"}">${j.on?"Turn off":"Turn on…"}</button></div>${resting}${said?`<div class="small">${said}</div>`:""}${last}</div>`;
+    <button data-auto="${j.on?"off":"on"}">${j.on?"Turn off":"Turn on…"}</button></div>${j.alert?`<div class="small"><span class="warn">${esc(j.alert)}</span> <button data-resolve>Mark resolved</button></div>`:""}${resting}${said?`<div class="small">${said}</div>`:""}${last}</div>`;
   if(run.running&&!autoTimer)autoTimer=setInterval(loadAuto,4000);
   if(!run.running&&autoTimer){clearInterval(autoTimer);autoTimer=null}
 }
@@ -424,6 +424,7 @@ function typedDialog(title,body,word,button,send){
   $("typedGo").onclick=async()=>{$("typedGo").disabled=true;try{await send($("typed").value)}catch(e){return}dlg.close();loadAuto()};
 }
 document.addEventListener("click",async ev=>{
+  if(ev.target.closest("[data-resolve]")){try{await api("/api/heal/resolve",{})}catch(e){}loadAuto();return}
   const sw=ev.target.closest("[data-auto]"),c=ev.target.closest("[data-cancel]"),j=autoNow;
   if(sw&&sw.dataset.auto==="off"){try{await api("/api/heal/auto",{on:false})}catch(e){}loadAuto();return}
   if(sw&&j)typedDialog("Turn on the monthly rotation",`<p>Every month on day <b>${j.park_day}</b> at <b>${esc(j.nightly_time)} ${esc(j.timezone)}</b> the desk will, by itself:</p>
