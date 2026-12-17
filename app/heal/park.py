@@ -100,13 +100,13 @@ def verify(source, entry):
     return bad
 
 
-def park(source, cfg, domain, client="victig", force=False, sleep=time.sleep):
+def park(source, cfg, domain, client="victig", force=False, sleep=time.sleep, limit=1):
     """Park ONE named domain. Raises Refused (nothing changed) when a rail says no. -> the ledger entry."""
     today = state.today()
     name = cycle.cycle_name(today)
     real = [e for e in state.read("ledger.json", []) if e.get("cycle") == name and e.get("status") != "dry-run"]
-    if real and not force:
-        raise Refused(f"A park already ran for {name} ({', '.join(e['domain'] for e in real)}). This first version parks one domain.")
+    if len(real) >= limit and not force:
+        raise Refused(f"A park already ran for {name} ({', '.join(e['domain'] for e in real)}). The limit this month is {limit}.")
     # read everything fresh: the page's numbers may be hours old
     senders = source.senders()
     result = rank.run(source, cfg, senders)

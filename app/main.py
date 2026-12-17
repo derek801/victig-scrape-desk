@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import alerts, clay, config, inbox, ordering, rotation, runner, seed, slicer, store, searchurl
-from .heal import cycle as heal_cycle, park as heal_park, approval as heal_approval, provider as heal_provider, rules as heal_rules, state as heal_state, swap as heal_swap
+from .heal import cycle as heal_cycle, park as heal_park, approval as heal_approval, nightly as heal_nightly, provider as heal_provider, rules as heal_rules, state as heal_state, swap as heal_swap
 
 app = FastAPI(title="Scrape Desk", docs_url=None, redoc_url=None)
 app.add_middleware(SessionMiddleware, secret_key=config.SESSION_SECRET or secrets.token_hex(32),
@@ -588,6 +588,67 @@ def heal_approval_post(request: Request, body: dict = Body(...)):
         return {"approval": heal_approval.approve(domain, who, heal_rules.effective())}
     except heal_park.Refused as e:
         raise HTTPException(400, str(e))
+
+
+_cancel_run = {"running": False, "domain": None, "error": None, "done": None}
+
+
+def _run_cancel(domain):
+    from . import rotation
+    from .heal import bison
+    try:
+        ok, note = heal_nightly.cancel(bison, heal_rules.effective(), domain, rotation.Hypertide())
+        if ok:
+            store.kv_set(heal_nightly.CANCEL_OK, True)          # a person approved and saw one work: later ones are automatic
+        _cancel_run.update(done=f"Cancelled {domain} into the Backup Pool." if ok else None, error=None if ok else note)
+    except heal_park.Refused as e:
+        _cancel_run.update(error=f"Refused, nothing was changed: {e}")
+    except Exception as e:
+        store.log(f"self-heal: cancel of {domain} failed: {str(e)[:200]}", "warn")
+        _cancel_run.update(error="The cancel did not finish. Check Hypertide before trying again.")
+    finally:
+        _cancel_run["running"] = False
+
+
+@app.get("/api/heal/auto")
+def heal_auto_state(request: Request):
+    need_user(request)
+    cfg = heal_rules.effective()
+    return {"on": heal_nightly.switched_on(), "switch": store.kv_get(heal_nightly.SWITCH), "park_day": cfg["park_day"],
+            "nightly_time": cfg["nightly_time"], "timezone": cfg["timezone"], "per_month": cfg["domains_per_cycle"],
+            "cancel_after_rest": cfg["cancel_after_rest"], "cancel_approved": bool(store.kv_get(heal_nightly.CANCEL_OK)),
+            "resting": heal_nightly.resting(cfg), "last": heal_state.read("nightly.json"), "cancel_run": _cancel_run}
+
+
+@app.post("/api/heal/auto")
+def heal_auto_set(request: Request, body: dict = Body(...)):
+    """A person turns the monthly rotation on (typing "on") or off."""
+    need_write(request)
+    on = body.get("on") is True
+    if on and str(body.get("confirm") or "").strip().lower() != "on":
+        raise HTTPException(400, 'Type "on" to confirm.')
+    if on:
+        slot = heal_nightly.due_slot(heal_rules.effective(), dt.datetime.now(dt.timezone.utc))
+        if slot:                                        # switched on just after the nightly time: start tomorrow night
+            store.kv_set(heal_nightly.RAN, slot.date().isoformat())
+    heal_nightly.set_switch(on, user(request) or "someone")
+    return {"on": heal_nightly.switched_on()}
+
+
+@app.post("/api/heal/cancel")
+def heal_cancel(request: Request, body: dict = Body(...)):
+    """A person approves cancelling ONE rested domain into the Backup Pool."""
+    need_write(request)
+    domain = str(body.get("domain") or "").strip().lower()
+    if not domain or str(body.get("confirm") or "").strip().lower() != domain:
+        raise HTTPException(400, "Type the domain's name to confirm.")
+    if not config.BISON_KEY_VICTIG or not config.HYPERTIDE_API_KEY:
+        raise HTTPException(400, "The Bison or Hypertide key is missing.")
+    if _cancel_run["running"]:
+        raise HTTPException(409, "A cancel is already running.")
+    _cancel_run.update(running=True, domain=domain, error=None, done=None)
+    threading.Thread(target=_run_cancel, args=(domain,), daemon=True, name="heal-cancel").start()
+    return {**_cancel_run}
 
 
 @app.get("/api/heal/domain/{domain}")

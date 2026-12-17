@@ -10,11 +10,9 @@ Refused = park.Refused
 
 
 def _used():
-    out = set()
-    for e in state.read("ledger.json", []):
-        out.add(e["domain"])
-        out.add((e.get("replacement") or {}).get("domain") or "")
-    return out
+    """Domains the bench must not offer: the ones resting now. A cancelled domain that has recovered in the Backup Pool
+    may come back; one that is already sending is skipped because its inboxes are in a campaign."""
+    return {e["domain"] for e in state.read("ledger.json", []) if e.get("status") in ("parked", "rested")}
 
 
 def choose(entry, rows, by_id, open_members):

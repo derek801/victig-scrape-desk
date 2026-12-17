@@ -139,5 +139,20 @@ def place_order(*a, **k):
     raise NotYet("Real orders are not switched on. A person must approve the first one.")
 
 
-def cancel_domain(*a, **k):
-    raise NotYet("Real cancellations are not switched on.")
+def cancel_domain(order_id, subscription_id, http=requests.request):
+    """Cancel ONE domain (by its order record, never by product) and ask for it to go to the Backup Pool. Hypertide's
+    dry run goes first; the real call only follows a dry run that passed. -> (ok, note)."""
+    body = {"subscriptionId": subscription_id, "isPartialProductCancellation": True, "domainRecordIds": [order_id],
+            "recoveryPoolRequested": True}
+    head = {"X-API-Key": config.HYPERTIDE_API_KEY, "Content-Type": "application/json"}
+    for dry in (True, False):
+        r = http("POST", API + "/subscriptions/cancel", json=body, timeout=90,
+                 headers={**head, **({"x-dry-run": "true"} if dry else {})})
+        try:
+            j = r.json()
+        except Exception:
+            j = {}
+        said = _clean((j.get("message") or j.get("error") or r.text) if isinstance(j, dict) else r.text)
+        if r.status_code >= 300 or (isinstance(j, dict) and j.get("success", True) is False):
+            return False, f"{'dry run' if dry else 'cancel'} refused ({r.status_code}): {said}"
+    return True, said
