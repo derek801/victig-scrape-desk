@@ -326,13 +326,13 @@ check(not g["ok"] and g["gaps"] and h2.calls == [], "a missing Bison login stops
 config.BISON_LOGIN_PASSWORD = "hunter2-secret"
 check(provider.pick_name(used=set(), rdap=lambda u, timeout=0: Resp(200)) is None, "a name the registry shows as taken is never offered")
 check(provider.pick_name(used=set(), rdap=lambda u, timeout=0: (_ for _ in ()).throw(TimeoutError())) is None, "a registry timeout is not read as available")
-for fn in (provider.place_order, provider.cancel_domain):
+for fn in (provider.place_order,):
     try:
         fn(entry)
-        check(False, "real orders and cancels are refused")
+        check(False, "real orders are refused")
     except provider.NotYet:
         pass
-check(True, "real orders and cancels are refused")
+check(True, "real orders are refused")
 
 tag = entry["replacement"]["tag"]
 ledger_now = state.read("ledger.json")
@@ -557,4 +557,123 @@ a = approval.approve(d, "max@example.com", cfg, now=NOW)
 approval.cancel("max@example.com")
 approval.tick(w, cfg, rows, now=dt.datetime.fromisoformat(a["run_at"]) + dt.timedelta(minutes=1), sleep=nop)
 check(approval.read()["status"] == "cancelled" and w.calls == [], "a cancelled approval never runs")
+
+# ---- the automatic monthly rotation and the cancel step ----
+from app.heal import nightly                            # noqa: E402
+
+
+class Hyper:
+    def __init__(self, order=("ord-1", "sub-1")):
+        self.order = order
+
+    def order_of(self, domain):
+        return self.order
+
+
+class Cancel:
+    """Hypertide's cancel call. `fail` refuses the dry run or the real call."""
+    def __init__(self, fail=None):
+        self.calls, self.fail = [], fail
+
+    def __call__(self, method, url, **kw):
+        dry = kw["headers"].get("x-dry-run") == "true"
+        self.calls.append((dry, kw["json"]))
+        bad = self.fail == ("dry" if dry else "real")
+        return Resp(400 if bad else 200, {"success": not bad, "message": "no" if bad else "ok"})
+
+
+def bench_rows(w, n=2):
+    out = []
+    for b in range(n):
+        ids = []
+        for k in range(40):
+            sid = 98000 + b * 100 + k
+            w.senders_.append({"id": sid, "email": f"b{k}@getvictigauto{b}.com", "name": "Dana Lee", "daily_limit": 5, "tags": [],
+                               "status": "Connected", "created_at": "2026-08-01T10:00:00Z", "emails_sent_count": 0,
+                               "unique_replied_count": 0, "interested_leads_count": 0, "bounced_count": 0})
+            ids.append(sid)
+        out.append({"domain": f"getvictigauto{b}.com", "ready": True, "sender_ids": ids, "warmup": 95 - b})
+    return out
+
+
+def auto_scene(bench=2):
+    for k in (nightly.SWITCH, nightly.CANCEL_OK, nightly.RAN):
+        store.kv_set(k, None)
+    store.kv_set("alerts_open", {})
+    store.kv_set("domain_lifecycle", {})
+    for n in ("approval.json", "nightly.json"):
+        (state.root() / n).unlink(missing_ok=True)
+    w = fresh()
+    state.save_snapshot(w.senders())
+    rows = bench_rows(w, bench)
+    w.calls.clear()
+    return w, rows
+
+
+acfg = {**cfg, "park_day": 10, "domains_per_cycle": 2, "min_days_sending": 0}
+tz = ZoneInfo(acfg["timezone"])
+park_night = dt.datetime(2027, 1, 10, 23, 46, tzinfo=tz)
+w, rows = auto_scene()
+check(nightly.tick(w, acfg, rows, Hyper(), now=park_night, sleep=nop) is None and w.calls == [], "switched off, the nightly run does nothing")
+nightly.set_switch(True, "max@example.com")
+check(nightly.tick(w, acfg, rows, Hyper(), now=park_night - dt.timedelta(minutes=5), sleep=nop) is None, "nothing before the nightly time")
+w.members[4] = set()          # no campaign that parking would empty
+picks = rank.run(w, acfg, w.senders())["next_park"]
+lines = nightly.tick(w, acfg, rows, Hyper(), now=park_night, sleep=nop)
+led = state.read("ledger.json", [])
+good = [e for e in led if e["status"] == "parked" and e["replacement"]["status"] == "swapped"]
+check(1 <= len(good) <= 2 and {e["domain"] for e in good} <= set(picks) and len({e["replacement"]["domain"] for e in good}) == len(good),
+      "on park day it parks the weakest and swaps a different bench domain in for each")
+n = len(w.calls)
+check(nightly.tick(w, acfg, rows, Hyper(), now=park_night + dt.timedelta(minutes=5), sleep=nop) is None and len(w.calls) == n, "it runs once a night")
+
+w, rows = auto_scene(bench=0)
+nightly.set_switch(True, "max@example.com")
+lines = nightly.tick(w, acfg, rows, Hyper(), now=park_night, sleep=nop)
+check(w.calls == [] and "needs to be bought" in " ".join(lines) and nightly.ALERT in alerts.due_alerts(), "an empty bench parks nothing and says a domain needs buying")
+w, rows = auto_scene()
+nightly.set_switch(True, "max@example.com")
+nightly.tick(w, acfg, rows, Hyper(), now=park_night + dt.timedelta(days=1), sleep=nop)
+check(not any(c[0] == "remove" for c in w.calls), "it only parks on the park day")
+
+# cancelling after the rest
+w, rows = auto_scene()
+p1 = next(d for d in rank.run(w, acfg, w.senders())["next_park"])
+e1 = park.park(w, {**acfg, "max_park_share": 0.35}, p1, force=True, sleep=nop)
+try:
+    nightly.cancel(w, acfg, p1, Hyper(), Cancel())
+    check(False, "a resting domain is not cancelled")
+except park.Refused as r:
+    check("rests until" in str(r), "a domain still resting is not cancelled")
+led = state.read("ledger.json")
+led[0]["parked_at"] = "2026-11-01T06:00:00+00:00"
+state.write("ledger.json", led)
+h = Cancel()
+nightly.set_switch(True, "max@example.com")
+lines = nightly.tick(w, acfg, rows, Hyper(), now=dt.datetime(2027, 1, 20, 23, 46, tzinfo=tz), http=h, sleep=nop)
+check(h.calls == [] and "needs your approval" in " ".join(lines), "the first cancel waits for a person")
+w.members[1] |= {e1["all_sender_ids"][0]}
+try:
+    nightly.cancel(w, acfg, p1, Hyper(), Cancel())
+    check(False, "not cancelled while attached")
+except park.Refused:
+    check(True, "nothing is cancelled while an inbox is still in an open campaign")
+w.members[1] -= {e1["all_sender_ids"][0]}
+try:
+    nightly.cancel(w, acfg, p1, Hyper((None, None)), Cancel())
+    check(False, "no order")
+except park.Refused:
+    check(True, "nothing is cancelled when Hypertide shows no order for it")
+bad = Cancel(fail="dry")
+ok, note = nightly.cancel(w, acfg, p1, Hyper(), bad)
+check(not ok and [c[0] for c in bad.calls] == [True], "a refused dry run means no real cancel is sent")
+h = Cancel()
+ok, note = nightly.cancel(w, acfg, p1, Hyper(), h)
+body = h.calls[-1][1]
+check(ok and [c[0] for c in h.calls] == [True, False] and body["recoveryPoolRequested"] is True and body["domainRecordIds"] == ["ord-1"]
+      and body["isPartialProductCancellation"] is True and "productIds" not in body,
+      "the cancel dry-runs first, names one domain's record and asks for the Backup Pool")
+led = state.read("ledger.json")
+check(led[0]["status"] == "cancelled" and (store.kv_get("domain_lifecycle") or {})[p1]["state"] == "resting" and p1 not in swap._used(),
+      "a cancelled domain can come back onto the bench")
 print("all checks passed")

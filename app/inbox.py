@@ -458,11 +458,14 @@ def _approval_loop():
     """Every 30 s: run a person-approved park when its time comes (see heal/approval.py). Cheap when nothing is pending."""
     while True:
         try:
-            from .heal import approval, bison, rules
+            from .heal import approval, bison, nightly, rules
             a = approval.read()
             if a and a["status"] in ("pending", "running"):
                 from . import rotation
                 approval.tick(bison, rules.effective(), rotation.bench)
+            if nightly.switched_on():                  # the monthly rotation, once a night, only when a person turned it on
+                from . import rotation
+                nightly.tick(bison, rules.effective(), rotation.bench, rotation.Hypertide())
         except Exception as e:
             store.log(f"self-heal: approval loop: {str(e)[:200]}", "warn")
         time.sleep(30)

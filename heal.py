@@ -3,16 +3,16 @@ Needs BISON_KEY_VICTIG in the environment or .env.local."""
 import sys
 
 from app import config, store
-from app.heal import bison, cycle, export, park, provider, rank, replace, rules, state, swap
+from app.heal import bison, cycle, export, nightly, park, provider, rank, replace, rules, state, swap
 
 
 def main():
     for s in (sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8")
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle", "repark", "undo", "check", "order", "swap"):
+    if cmd not in ("snapshot", "rank", "warmup", "export", "cycle", "repark", "undo", "check", "order", "swap", "nightly"):
         sys.exit("usage: python heal.py snapshot | rank | warmup --backfill | export | cycle [--apply --domain X [--force]] "
-                 "| repark | undo X | check [--apply] | order --domain X (dry run only) | swap --domain X [--apply]")
+                 "| repark | undo X | check [--apply] | order --domain X (dry run only) | swap --domain X [--apply] | nightly (shows the switch and what is resting)")
     apply = "--apply" in sys.argv
     domain = sys.argv[sys.argv.index("--domain") + 1] if "--domain" in sys.argv else None
     if apply and not (cmd in ("check", "swap") or (cmd == "cycle" and domain)):
@@ -32,6 +32,13 @@ def main():
         for r in replace.rest_plan(bison, cfg, senders):
             print(f"{r['domain']}: {r['action']}")
         print("(swap-in and cancelling are not switched on: this only reports" + ("; ledger updated)" if apply else ")"))
+        return
+    if cmd == "nightly":
+        cfg = rules.effective()
+        print("automatic rotation: " + ("on" if nightly.switched_on() else "off") +
+              f" (day {cfg['park_day']} at {cfg['nightly_time']} {cfg['timezone']}); the desk itself runs it")
+        for r in nightly.resting(cfg):
+            print(f"{r['domain']}: rest ends {r['due']}" + (f", cancel {r['cancel']}" if r["cancel"] else ""))
         return
     if cmd == "swap":
         from app import rotation

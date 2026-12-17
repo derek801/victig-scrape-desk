@@ -29,7 +29,7 @@ function renderHeal(){
   $("healCleanup").textContent=nc.length?`To clean up in Bison: ${nc.map(([k,n])=>`${k} has ${n} disconnected inbox${n>1?"es":""} in active campaigns`).join("; ")}.`:"";
   if(!d.date)return;
   const run=healRanked(healRules());
-  drawWorkspace(run);drawTrend();drawDomains(run);drawLog();loadPlan();loadApproval();
+  drawWorkspace(run);drawTrend();drawDomains(run);drawLog();loadPlan();loadApproval();loadAuto();
   // never redraw the form under someone's cursor
   if(healDraft||$("healRules").contains(document.activeElement))drawPreview();else drawRules();
 }
@@ -43,7 +43,7 @@ function drawWorkspace(run){
   $("healWorkspace").innerHTML=
     cell(last?pct(last.rate):"–","Reply rate, last 7 days",change==null?"Not enough history to compare yet":`${change>=0?"Up":"Down"} ${Math.abs(change).toFixed(2)} percentage points on 4 weeks ago`)+
     cell(rotating,"Domains parked now",`${run.ranked.length} in active campaigns, ${run.ranked.filter(r=>r.z!==null).length} scored`)+
-    cell(md(nextParkDate(healData.date,cfg.park_day)),"Next park date (parking is not switched on)",would);
+    cell(md(nextParkDate(healData.date,cfg.park_day)),`Next park date (<span id="parkNote">checking</span>)`,would);
 }
 
 function events(){
@@ -79,7 +79,7 @@ function drawTrend(){
   s+=`<polyline class="line" points="${h.map(p=>x(days.indexOf(p.date)).toFixed(1)+","+y(p.rate*100).toFixed(1)).join(" ")}"/>`;
   h.forEach(p=>{const X=x(days.indexOf(p.date));s+=`<circle cx="${X}" cy="${y(p.rate*100)}" r="5" class="pt"><title>7 days to ${md(p.date)}: ${pct(p.rate)} (${fmt(p.replies)} replies from ${fmt(p.sends)} sends)</title></circle>`});
   box.innerHTML=s+`</svg>`;
-  $("healTrendNote").textContent=ev.length?"Dashed lines are rotation steps. The shaded part shows planned dates; nothing happens automatically yet.":"No rotations yet, so there are no event lines.";
+  $("healTrendNote").textContent=ev.length?"Dashed lines are rotation steps. The shaded part shows planned dates.":"No rotations yet, so there are no event lines.";
   const list=ev.slice().sort((a,b)=>a.date<b.date?-1:1);
   $("healEvents").hidden=!list.length;
   $("healEventList").innerHTML=list.map(e=>`<li><b>${md(e.date)}</b>${e.future?" (planned)":""}: ${esc(e.domain)} ${e.label}</li>`).join("");
@@ -170,7 +170,7 @@ function drawLog(){
 
 const RULES=[
   ["domains_per_cycle","Park {} domains each month.","0 pauses parking."],
-  ["park_day","Park on day {} of the month.","Used once parking is switched on."],
+  ["park_day","Park on day {} of the month.","Used by the automatic monthly rotation."],
   ["compare","Compare each domain with {}.","Different email lists reply at different rates, so compare like with like."],
   ["peer_overlap","Domains are alike when at least {}% of their campaigns are shared.","100% means exactly the same campaigns."],
   ["min_peers","Only score a domain with at least {} others to compare with.","With only a few, the comparison is not reliable."],
@@ -179,9 +179,9 @@ const RULES=[
   ["min_days_sending","Skip domains sending campaigns for under {} days.","Replies arrive days after a send."],
   ["min_expected_replies","Skip domains expected to get fewer than {} replies.","A few replies either way would swing the score."],
   ["max_park_share","Never have more than {}% of inboxes parked.","A share of all sending inboxes."],
-  ["warm_days","Warm a replacement for {} days before it sends.","Used once replacements are switched on."],
-  ["rest_days","Rest a parked domain for {} days.","Used once parking is switched on."],
-  ["cancel_after_rest","After the rest, {}.","The Backup Pool keeps warming a cancelled domain at no charge. Used once cancelling is switched on."],
+  ["warm_days","Warm a replacement for {} days before it sends.","Used for newly bought replacements; bench domains are already warm."],
+  ["rest_days","Rest a parked domain for {} days.","Counted from the day it is parked."],
+  ["cancel_after_rest","After the rest, {}.","The Backup Pool keeps warming a cancelled domain at no charge. The first cancel needs your approval."],
 ];
 const CHOICES={compare:[["peers","domains on mostly the same campaigns"],["client","every other domain"]],cancel_after_rest:[["true","cancel it and move it to the Backup Pool"],["false","leave it on the paid plan"]]};
 const PERCENT=new Set(["peer_overlap","max_park_share"]);          // stored as a share, typed as a percentage
@@ -398,4 +398,38 @@ document.addEventListener("click",async ev=>{
     try{await api("/api/heal/approval",{domain:e.domain,confirm:$("apprConfirm").value})}catch(x){$("apprOut").textContent="Not approved. "+(x.message||"");return}
     $("apprOut").textContent="Approved. You can close this page: the desk runs it by itself.";loadApproval();
   };
+});
+
+// ---- the monthly rotation switch, and cancelling rested domains ----
+let autoNow=null,autoTimer=null;
+async function loadAuto(){
+  let j;try{const r=await fetch("/api/heal/auto");if(!r.ok)return;j=await r.json()}catch(e){return}
+  autoNow=j;
+  const note=$("parkNote");if(note)note.textContent=j.on?"automatic":"automatic is off";
+  const day=d=>new Date(d+"T12:00:00").toLocaleDateString([], {month:"short",day:"numeric"});
+  const resting=j.resting.map(r=>`<div class="small">${esc(r.domain)}: ${r.over?"rest is over.":"resting until "+day(r.due)+"."}
+    ${r.cancel==="failed"||r.cancel==="requested"?`<span class="warn">Cancel ${r.cancel==="failed"?"failed":"sent with no answer"}: ${esc(r.note||"check Hypertide")}</span>`:""}
+    ${r.over&&r.cancel!=="requested"&&j.cancel_after_rest?`<button data-cancel="${esc(r.domain)}">Cancel to Backup Pool…</button>`:""}</div>`).join("");
+  const run=j.cancel_run||{},said=run.running?`Cancelling ${esc(run.domain)}…`:esc(run.error||run.done||"");
+  const last=j.last&&j.last.lines&&j.last.lines.length?`<div class="small muted">Last automatic run: ${esc(j.last.lines.join(" "))}</div>`:"";
+  $("healAuto").innerHTML=`<div class="approval ${j.on?"":"wait"}"><div><b>Automatic monthly rotation: ${j.on?"On":"Off"}.</b>
+    <span class="small">${j.on?`On day ${j.park_day} at ${esc(j.nightly_time)} ${esc(j.timezone)} the desk parks up to ${j.per_month} and swaps in bench domains by itself.`:"Nothing runs by itself."}</span>
+    <button data-auto="${j.on?"off":"on"}">${j.on?"Turn off":"Turn on…"}</button></div>${resting}${said?`<div class="small">${said}</div>`:""}${last}</div>`;
+  if(run.running&&!autoTimer)autoTimer=setInterval(loadAuto,4000);
+  if(!run.running&&autoTimer){clearInterval(autoTimer);autoTimer=null}
+}
+function typedDialog(title,body,word,button,send){
+  openDialog(title,`${body}<p><label>Type <b>${esc(word)}</b> to confirm<br><input id="typed" autocomplete="off" spellcheck="false" style="width:100%"></label></p><p><button id="typedGo" disabled>${esc(button)}</button></p>`);
+  $("typed").oninput=()=>{$("typedGo").disabled=$("typed").value.trim().toLowerCase()!==word};
+  $("typedGo").onclick=async()=>{$("typedGo").disabled=true;try{await send($("typed").value)}catch(e){return}dlg.close();loadAuto()};
+}
+document.addEventListener("click",async ev=>{
+  const sw=ev.target.closest("[data-auto]"),c=ev.target.closest("[data-cancel]"),j=autoNow;
+  if(sw&&sw.dataset.auto==="off"){try{await api("/api/heal/auto",{on:false})}catch(e){}loadAuto();return}
+  if(sw&&j)typedDialog("Turn on the monthly rotation",`<p>Every month on day <b>${j.park_day}</b> at <b>${esc(j.nightly_time)} ${esc(j.timezone)}</b> the desk will, by itself:</p>
+    <ol><li>Park up to <b>${j.per_month}</b> of the weakest domains, taking their inboxes out of their campaigns.</li><li>Put a ready bench domain into those campaigns for each. With no ready bench domain it parks nothing and says one needs buying.</li>
+    <li>After a domain's rest, cancel it into the Backup Pool. ${j.cancel_approved?"":"<b>The first cancel waits for your approval.</b>"}</li></ol>
+    <p class="small">Nothing is bought. It stops at the first problem, shows it here and tells the daily check. You can turn it off at any time.</p>`,"on","Turn on",v=>api("/api/heal/auto",{on:true,confirm:v}));
+  if(c)typedDialog("Cancel "+c.dataset.cancel,`<p>This cancels <b>${esc(c.dataset.cancel)}</b> at Hypertide for real and asks for it to go to the Backup Pool, where it keeps warming at no charge. Its mailbox billing stops.</p>
+    <p class="small">The domain's registration still needs to stay renewed, or there is nothing to bring back.</p>`,c.dataset.cancel,"Cancel the domain",v=>api("/api/heal/cancel",{domain:c.dataset.cancel,confirm:v}));
 });
