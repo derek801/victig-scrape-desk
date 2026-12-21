@@ -7,6 +7,7 @@ account in attention, the next-morning retry, the breaker, hand-run import, and 
 import datetime as dt
 import json
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -896,6 +897,7 @@ spike = health.score_domain({**good, "recent": {"basis": "7d", "sent": 1700, "re
 check(spike["zone"] == "danger" and spike["capped"], "a bounce spike in the recent window still caps the domain at Danger")
 
 # ---- account safety and reliability ----
+REAL_AUTH = (desk.user, desk.need_user, desk.need_write)
 desk.need_write = lambda r: None
 desk.user = lambda r: "test"
 
@@ -1211,4 +1213,44 @@ pb.output = fake_output
 last = desk._last_search("max")
 check(last["failed"] and last["counties"] and last["error"] == pb.MEMORY_ERROR, "last searched shows the counties and why it failed")
 check("memory:max" in alerts.open_alerts(), "a memory failure raises an alert")
+
+# the Claude key: reads the desk, changes only Clay tables and the scrape queue, off until it is set
+from starlette.requests import Request as WebRequest  # noqa: E402
+
+
+def web(method, path, key=None, session=None, xdesk=True):
+    h = ([(b"authorization", b"Bearer " + key.encode())] if key is not None else []) + ([(b"x-desk", b"1")] if xdesk else [])
+    return WebRequest({"type": "http", "method": method, "path": path, "headers": h, "query_string": b"",
+                       "scheme": "https", "server": ("desk.example.test", 443), "session": session or {}})
+
+
+def status(fn, *a, **k):
+    try:
+        fn(web(*a, **k))
+        return 200
+    except HTTPException as e:
+        return e.status_code
+
+
+desk.user, desk.need_user, desk.need_write = REAL_AUTH      # earlier tests stub these out
+config.DESK_PASSWORD, KEY = "pw", "k" * 40
+team = {"user": {"email": "team"}}
+config.DESK_CLAUDE_KEY = ""
+check(status(desk.need_user, "GET", "/api/state", "") == 401, "no Claude key configured: an empty key is refused")
+config.DESK_CLAUDE_KEY = "short"
+check(status(desk.need_user, "GET", "/api/state", "short") == 401, "a configured key that is too short never works")
+config.DESK_CLAUDE_KEY = KEY
+check(status(desk.need_user, "GET", "/api/state", "x" * 40) == 401 and status(desk.need_user, "GET", "/api/state") == 401,
+      "a wrong key or no key is refused")
+check(status(desk.need_user, "GET", "/api/state", KEY) == 200 and desk.user(web("GET", "/", KEY)) == "Claude",
+      "the Claude key can read, and is named Claude in the log")
+writes = sorted((m, r.path) for r in desk.app.routes for m in getattr(r, "methods", None) or ()
+                if r.path.startswith("/api/") and (m == "POST" or r.path == "/api/bench/order/preview"))
+fill = lambda p: re.sub(r"\{(\w+)\}", lambda m: "skip" if m[1] == "action" else "max" if m[1] == "key" else "1", p)  # noqa: E731
+opened = {p for m, p in writes if status(desk.need_write, m, fill(p), KEY) == 200}
+check(opened == {"/api/clay/{tid}", "/api/clay/{tid}/replace", "/api/slices/{sid}/{action}", "/api/regions/{rid}/restart",
+                 "/api/states/move"}, f"of all {len(writes)} write routes the Claude key opens only Clay tables and the queue")
+check(status(desk.need_write, "POST", "/api/clay/1", KEY, xdesk=False) == 403, "the Claude key still needs the x-desk header")
+check(all(status(desk.need_write, m, fill(p), session=team) == 200 for m, p in writes), "a signed-in person can still do everything")
+config.DESK_PASSWORD = config.DESK_CLAUDE_KEY = ""
 print("all checks passed")

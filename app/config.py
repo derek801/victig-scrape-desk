@@ -38,6 +38,9 @@ BISON_WORKSPACE = os.environ.get("BISON_WORKSPACE", "")
 # Token for GET /api/check, the read-only status the Make daily check calls (header X-Check-Token)
 DESK_CHECK_TOKEN = os.environ.get("DESK_CHECK_TOKEN", "")
 
+# Claude's own way in: sent as "Authorization: Bearer <key>". Empty = off. What it may change is listed in main.py.
+DESK_CLAUDE_KEY = os.environ.get("DESK_CLAUDE_KEY", "").strip()
+
 SESSION_SECRET = os.environ.get("SESSION_SECRET", "")
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")

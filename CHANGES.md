@@ -23,10 +23,15 @@ Rules that came from a person and still hold. Change one only when its owner say
 - **Rotation reacts to lasting problems, not quiet weeks.** The score uses lifetime numbers; the recent window is information, except bounce spikes and hard-fails. (Max, 2026-11-23, #37)
 - **VICTIG brand look** (Poppins/Ubuntu, #333 + #84B637 green). Keep new UI in it. (Max, 2026-11-19, #33)
 
+- **Claude has its own key, limited to the scraping side.** It can read the desk, update Clay tables and manage
+  the scrape queue. Settings, budgets, launches, the breaker, domains and orders need a person signed in.
+  (Derek, 2026-12-21)
+
 ## Entries
 
 Newest first. One line per change: date, PR, who asked, what changed and why.
 
+- 2026-12-21 · #62 · Derek · Claude can use the desk with its own key instead of the team password. It reads everything, and can change only Clay tables and the scrape queue; the log shows "Claude". Off until `DESK_CLAUDE_KEY` is set in Render. The password page is unchanged. Why: Claude can't type passwords, so small jobs like pointing the desk at a duplicated Clay table waited for a person to sign in.
 - 2026-12-17 · Max · Self-healing: a failed automatic run's alert now stays until someone presses "Mark resolved" on Inbox Health (or turns automatic off); before, the next quiet night cleared it, so the daily check could miss it. A cancel waiting for approval is its own alert, cleared once answered.
 - 2026-12-17 · Max · Self-healing: monthly automatic rotation and the cancel step. A switch on Inbox Health (OFF until a person types "on"): on day 10 at 23:45 Mountain the desk parks up to 2 of the weakest and swaps a ready bench domain in for each (parks nothing without one; stops at the first problem; raises an alert), finishes unfinished parks, and after a domain's 30-day rest cancels it into Hypertide's Backup Pool (`recoveryPoolRequested`, dry run first, one domain's record, never by product, blocked while attached). The first cancel waits for a person's approval. A cancelled domain can return to the bench. Nothing is bought. Stale "parking is not switched on" wording removed.
 - 2026-12-16 · Max · Self-healing: approved park. On Inbox Health a person types a domain's name to "Approve for tonight"; the desk itself then parks it and swaps in a ready bench domain at the nightly time (23:45 Mountain), with no browser or laptop involved. One approval, one run: re-checked at run time, does nothing if the ranking, campaigns or bench changed or no bench domain is ready, catches up for up to 1 hour if the desk was down, never retried. A stopped or failed run shows on the page and raises an alert for the daily check.
