@@ -41,5 +41,7 @@ services:
         sync: false
       - key: BISON_WORKSPACE
         sync: false
+      - key: DESK_CLAUDE_KEY   # Claude's own key (Authorization: Bearer): reads the desk, changes only Clay tables and the scrape queue
+        sync: false
       - key: DESK_CHECK_TOKEN   # read by the Make daily check: GET /api/check with header X-Check-Token
         sync: false

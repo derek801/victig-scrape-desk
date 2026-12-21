@@ -53,7 +53,25 @@ def auth_mode():
     return "none"
 
 
+CLAUDE_KEY_MIN = 32
+# The only writes the Claude key may make: Clay table tracking and the scrape queue. Everything else that
+# changes something (settings, budgets, launches, the breaker, domains, orders) needs a person signed in,
+# and a new write route stays closed to the key until it is added here.
+CLAUDE_WRITES = [re.compile(p) for p in (
+    r"/api/clay/\d+", r"/api/clay/\d+/replace", r"/api/slices/\d+/(skip|requeue|first)",
+    r"/api/regions/\d+/restart", r"/api/states/move")]
+
+
+def is_claude(request: Request):
+    """True when the request carries the Claude key. A missing or short configured key never matches."""
+    key, sent = config.DESK_CLAUDE_KEY, request.headers.get("authorization", "")
+    return (len(key) >= CLAUDE_KEY_MIN and sent.startswith("Bearer ")
+            and secrets.compare_digest(sent[7:].strip().encode(), key.encode()))
+
+
 def user(request: Request):
+    if is_claude(request):
+        return "Claude"
     if auth_mode() == "none":
         return "local"
     return (request.session.get("user") or {}).get("email")
@@ -70,6 +88,9 @@ def need_write(request: Request):
     need_user(request)
     if request.headers.get("x-desk") != "1":
         raise HTTPException(403, "missing x-desk header")
+    if is_claude(request) and not (request.method == "POST"
+                                   and any(p.fullmatch(request.url.path) for p in CLAUDE_WRITES)):
+        raise HTTPException(403, "the Claude key can't do this; a person has to sign in")
 
 
 def _redirect_uri(request, path):

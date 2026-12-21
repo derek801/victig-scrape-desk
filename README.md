@@ -46,6 +46,8 @@ When a region runs out of slices it starts over from the top, once its last cycl
    - `PB_API_KEY`: PhantomBuster → VICTIG Workspace → Settings → API keys
    - `PUBLIC_URL`: the service URL Render gives you, e.g. `https://victig-scrape-desk.onrender.com`
    - `DESK_PASSWORD`: shared team password, until Google sign-in is set up
+   - `DESK_CLAUDE_KEY`: optional; a random string of 32+ characters that lets Claude in without the password. It can read
+     the desk and change only Clay tables and the scrape queue. Remove or change it to cut access
    - `DESK_CHECK_TOKEN`: a long random string; the Make daily check sends it to read `/api/check`
    - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`: optional; when set, sign-in is Google, @victig.com only
      (OAuth client type Web, redirect URI `<PUBLIC_URL>/auth/callback`)
